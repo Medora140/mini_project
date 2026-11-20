@@ -136,6 +136,7 @@ def test_end_to_end_mastering_silent_dialogue_and_multichapter(tmp_path: Path):
             ],
             db=db,
             cfg=cfg,
+            replace_original_audio=False,
         )
         out_d = tmp_path / "mastered_multichapter.mp4"
         bgm_wav = tmp_path / "bgm_debug.wav"

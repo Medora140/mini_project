@@ -1,5 +1,3 @@
-# Sample-accurate LUFS loudness normalization (-16 / -20 LUFS), 250 ms attack / 400 ms release -14 dB speech ducking, -18 dB + 400 Hz low-pass suspense swell (150 ms ramp on reveal), FFmpeg atempo time-stretching, and silent-safe zero-re-encode muxing (-c:v copy -c:a aac, with amix=...:normalize=0 so original dialogue is never attenuated).
-
 import subprocess
 import tempfile
 import time
@@ -55,7 +53,12 @@ def _load_stereo_48k(filepath: str, sr: int = 48000) -> np.ndarray:
     return y.T.astype(np.float32)  # (N, 2)
 
 
-def _normalize_to_lufs(audio: np.ndarray, sr: int, target_lufs: float, measured_lufs: float | None = None) -> np.ndarray:
+def _normalize_to_lufs(
+    audio: np.ndarray,
+    sr: int,
+    target_lufs: float,
+    measured_lufs: float | None = None,
+) -> np.ndarray:
     """Normalizes stereo audio to exact target LUFS with soft -1.0 dBFS ceiling."""
     if audio.shape[0] >= int(0.5 * sr):
         meter = pyln.Meter(sr)
@@ -76,7 +79,11 @@ def _normalize_to_lufs(audio: np.ndarray, sr: int, target_lufs: float, measured_
 
 
 def _apply_micro_and_edge_fades(
-    audio: np.ndarray, sr: int, fade_in_sec: float, fade_out_sec: float, micro_fade_ms: float = 50.0
+    audio: np.ndarray,
+    sr: int,
+    fade_in_sec: float,
+    fade_out_sec: float,
+    micro_fade_ms: float = 50.0,
 ) -> np.ndarray:
     out = audio.copy()
     n = out.shape[0]
@@ -140,9 +147,15 @@ def _render_single_segment(
         pad = np.zeros((target_samples - clip.shape[0], 2), dtype=np.float32)
         clip = np.concatenate([clip, pad], axis=0)
 
-    clip = _normalize_to_lufs(clip, sr=sr, target_lufs=target_lufs, measured_lufs=seg.integrated_lufs)
+    clip = _normalize_to_lufs(
+        clip, sr=sr, target_lufs=target_lufs, measured_lufs=seg.integrated_lufs
+    )
     clip = _apply_micro_and_edge_fades(
-        clip, sr=sr, fade_in_sec=seg.fade_in_sec, fade_out_sec=seg.fade_out_sec, micro_fade_ms=micro_fade_ms
+        clip,
+        sr=sr,
+        fade_in_sec=seg.fade_in_sec,
+        fade_out_sec=seg.fade_out_sec,
+        micro_fade_ms=micro_fade_ms,
     )
     return clip
 
@@ -250,7 +263,7 @@ def render_mastered_video(
     Executes Stage 6 mastering:
       1. Renders each beat-locked, loudness-normalized chapter segment
       2. Stitches chapters with beat-matched crossfades or clean downbeat fades
-      3. Applies suspense low-pass automation and smoothed Silero VAD speech ducking
+      3. Applies suspense low-pass automation and (when keeping original audio) speech ducking
       4. Muxes with original video via zero-re-encode FFmpeg (`-c:v copy -c:a aac`)
     """
     t0 = time.perf_counter()
@@ -262,6 +275,7 @@ def render_mastered_video(
     transitions: list[dict[str, Any]] = plan["transitions"]
     target_lufs = float(plan["target_lufs"])
     total_samples = max(1, int(round(float(plan["video_duration_sec"]) * sr)))
+    replace_audio = bool(plan.get("replace_original_audio", False))
 
     # 1. Render segments & stitch transitions
     rendered = [
@@ -293,7 +307,7 @@ def render_mastered_video(
         if np.isfinite(val):
             pre_duck_lufs = round(val, 2)
 
-    # 2. Apply suspense low-pass dip & smoothed speech ducking
+    # 2. Apply suspense low-pass dip & (only when retaining original audio) smoothed speech ducking
     bgm = _apply_suspense_automation(
         bgm,
         sr=sr,
@@ -302,25 +316,26 @@ def render_mastered_video(
         lowpass_hz=float(m_cfg["suspense_lowpass_hz"]),
         swell_ms=float(m_cfg["suspense_swell_ms"]),
     )
-    bgm = _apply_speech_ducking(
-        bgm,
-        sr=sr,
-        speech_intervals=plan.get("speech_intervals", []),
-        duck_db=float(m_cfg["duck_db"]),
-        attack_ms=float(m_cfg["duck_attack_ms"]),
-        release_ms=float(m_cfg["duck_release_ms"]),
-    )
+    if not replace_audio and plan["has_audio"]:
+        bgm = _apply_speech_ducking(
+            bgm,
+            sr=sr,
+            speech_intervals=plan.get("speech_intervals", []),
+            duck_db=float(m_cfg["duck_db"]),
+            attack_ms=float(m_cfg["duck_attack_ms"]),
+            release_ms=float(m_cfg["duck_release_ms"]),
+        )
 
     out_path = Path(output_video_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 3. Zero-re-encode FFmpeg mux (branches cleanly on `has_audio`)
+    # 3. Zero-re-encode FFmpeg mux (replaces original audio cleanly or mixes when requested)
     with tempfile.TemporaryDirectory() as tmpdir:
         bgm_wav = Path(save_bgm_wav_path) if save_bgm_wav_path else (Path(tmpdir) / "master_bgm.wav")
         bgm_wav.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(bgm_wav), bgm, sr, subtype="PCM_24")
 
-        if not plan["has_audio"]:
+        if replace_audio or not plan["has_audio"]:
             cmd = [
                 "ffmpeg",
                 "-y",
@@ -376,7 +391,8 @@ def render_mastered_video(
         "bgm_duration_sec": round(bgm.shape[0] / float(sr), 4),
         "target_lufs": target_lufs,
         "measured_pre_duck_lufs": pre_duck_lufs,
-        "has_original_audio": bool(plan["has_audio"]),
+        "has_original_audio": bool(plan["has_audio"] and not replace_audio),
+        "replace_original_audio": replace_audio,
         "transitions": transitions,
         "mastering_latency_ms": elapsed_ms,
     }

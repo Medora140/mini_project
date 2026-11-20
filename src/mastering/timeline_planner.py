@@ -129,6 +129,7 @@ def build_mastering_plan(
     chapter_selections: list[dict[str, Any]],
     db: TrackDB,
     cfg: dict[str, Any],
+    replace_original_audio: bool = True,
 ) -> dict[str, Any]:
     """
     Builds a post-transition, downbeat-snapped mastering plan.
@@ -238,7 +239,8 @@ def build_mastering_plan(
             )
         )
 
-    use_dialogue_target = bool(has_audio and speech_ratio >= 0.05)
+    keep_original = bool(has_audio and not replace_original_audio)
+    use_dialogue_target = bool(keep_original and speech_ratio >= 0.05)
     target_lufs = float(
         m_cfg["target_lufs_dialogue"] if use_dialogue_target else m_cfg["target_lufs_solo"]
     )
@@ -246,9 +248,10 @@ def build_mastering_plan(
     return {
         "video_duration_sec": round(float(video_duration_sec), 4),
         "has_audio": bool(has_audio),
+        "replace_original_audio": bool(replace_original_audio),
         "speech_ratio": float(speech_ratio),
         "target_lufs": target_lufs,
-        "speech_intervals": speech_intervals,
+        "speech_intervals": speech_intervals if keep_original else [],
         "suspense_events": suspense_events,
         "segments": segments,
         "transitions": transitions,
