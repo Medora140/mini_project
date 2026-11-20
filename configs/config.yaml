@@ -28,6 +28,9 @@ audio_worker:
   top_k_tags: 8
 
 video_engine:
+  internvideo_model_id: "OpenGVLab/InternVideo2_CLIP_S"
+  fallback_clip_model_id: "microsoft/xclip-base-patch32"
+  videomae_model_id: "MCG-NJU/videomae-base-finetuned-kinetics"
   motion_fps: 8
   flow_resize: [256, 256]
   window_min_sec: 4.5

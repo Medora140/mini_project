@@ -1,0 +1,1220 @@
+{
+  "air drumming": {
+    "acoustic_drums": 0.9,
+    "energetic": 0.6,
+    "percussion": 0.8,
+    "rock": 0.6
+  },
+  "answering questions": {
+    "corporate_presentation": 0.8,
+    "graduation": 0.4,
+    "inspiring": 0.65,
+    "uplifting": 0.6
+  },
+  "applauding": {
+    "birthday": 0.9,
+    "happy": 0.7,
+    "joyful": 0.7,
+    "party": 0.6,
+    "uplifting": 0.5
+  },
+  "archery": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "arm wrestling": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "baby waking up": {
+    "baby_family": 0.6,
+    "happy": 0.85,
+    "joyful": 0.8,
+    "playful": 0.75,
+    "ukulele": 0.4
+  },
+  "baking cookies": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "barbequing": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "beatboxing": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "belly dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "bench pressing": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "biking through snow": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "blowing out candles": {
+    "birthday": 0.9,
+    "happy": 0.7,
+    "joyful": 0.7,
+    "party": 0.6,
+    "uplifting": 0.5
+  },
+  "breading or breadcrumbing": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "breakdancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "brush painting": {
+    "calm": 0.6,
+    "chillhop": 0.65,
+    "lo_fi": 0.75,
+    "study_focus": 0.85,
+    "tech_product": 0.4
+  },
+  "bungee jumping": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "canoeing or kayaking": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "carrying baby": {
+    "baby_family": 0.6,
+    "happy": 0.85,
+    "joyful": 0.8,
+    "playful": 0.75,
+    "ukulele": 0.4
+  },
+  "catching or throwing baseball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "celebrating": {
+    "birthday": 0.9,
+    "happy": 0.7,
+    "joyful": 0.7,
+    "party": 0.6,
+    "uplifting": 0.5
+  },
+  "chopping wood": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "clapping": {
+    "birthday": 0.9,
+    "happy": 0.7,
+    "joyful": 0.7,
+    "party": 0.6,
+    "uplifting": 0.5
+  },
+  "clean and jerk": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "cooking chicken": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "cooking egg": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "cooking on campfire": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "cooking sausages": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "country line dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "crawling baby": {
+    "baby_family": 0.6,
+    "happy": 0.85,
+    "joyful": 0.8,
+    "playful": 0.75,
+    "ukulele": 0.4
+  },
+  "crying": {
+    "emotional": 0.8,
+    "melancholic": 0.85,
+    "sad": 0.9,
+    "solo_piano": 0.6,
+    "string_section": 0.5
+  },
+  "dancing ballet": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "dancing charleston": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "dancing gangnam style": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "dancing macarena": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "deadlifting": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "disc golfing": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "diving cliff": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "drawing": {
+    "calm": 0.6,
+    "chillhop": 0.65,
+    "lo_fi": 0.75,
+    "study_focus": 0.85,
+    "tech_product": 0.4
+  },
+  "dribbling basketball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "driving car": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "driving tractor": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "drop kicking": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "drumming fingers": {
+    "acoustic_drums": 0.9,
+    "energetic": 0.6,
+    "percussion": 0.8,
+    "rock": 0.6
+  },
+  "dunking basketball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "eating burger": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating cake": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating carrots": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating chips": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating doughnuts": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating hotdog": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating ice cream": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating spaghetti": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "eating watermelon": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "exercising arm": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "exercising with an exercise ball": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "frying vegetables": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "giving or receiving award": {
+    "corporate_presentation": 0.8,
+    "graduation": 0.4,
+    "inspiring": 0.65,
+    "uplifting": 0.6
+  },
+  "golf chipping": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "golf driving": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "indie_rock": 0.4,
+    "intense": 0.75,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "sports_action": 0.85,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5,
+    "workout_fitness": 0.6
+  },
+  "golf putting": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "gymnastics tumbling": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "headbutting": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "hitting baseball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "hockey stop": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "hugging": {
+    "emotional": 0.5,
+    "piano": 0.4,
+    "romantic": 0.85,
+    "tender": 0.6,
+    "wedding": 0.7
+  },
+  "ice fishing": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "jetskiing": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "jogging": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "juggling soccer ball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "jumpstyle dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "kicking field goal": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "kicking soccer ball": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "sports_action": 0.85,
+    "tense": 0.7,
+    "workout_fitness": 0.6
+  },
+  "kissing": {
+    "emotional": 0.5,
+    "piano": 0.4,
+    "romantic": 0.85,
+    "tender": 0.6,
+    "wedding": 0.7
+  },
+  "kitesurfing": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "laughing": {
+    "baby_family": 0.6,
+    "happy": 0.85,
+    "joyful": 0.8,
+    "playful": 0.75,
+    "ukulele": 0.4
+  },
+  "lunge": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "making a cake": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "making pizza": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "making sushi": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "making tea": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "motorcycling": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "indie_rock": 0.4,
+    "intense": 0.6,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "sports_action": 0.9,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "parasailing": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "parkour": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "passing American football (in game)": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "passing American football (not in game)": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "playing basketball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "playing cello": {
+    "classical": 0.7,
+    "orchestral": 0.6,
+    "string_section": 0.8,
+    "violin": 0.85
+  },
+  "playing chess": {
+    "electronic": 0.6,
+    "exciting": 0.5,
+    "gaming_esports": 0.8,
+    "synthwave": 0.5
+  },
+  "playing clarinet": {
+    "brass_section": 0.6,
+    "jazz": 0.75,
+    "saxophone": 0.6,
+    "smooth_jazz": 0.6
+  },
+  "playing cymbals": {
+    "acoustic_drums": 0.9,
+    "energetic": 0.6,
+    "percussion": 0.8,
+    "rock": 0.6
+  },
+  "playing drums": {
+    "acoustic_drums": 0.9,
+    "energetic": 0.6,
+    "percussion": 0.8,
+    "rock": 0.6
+  },
+  "playing flute": {
+    "brass_section": 0.6,
+    "jazz": 0.75,
+    "saxophone": 0.6,
+    "smooth_jazz": 0.6
+  },
+  "playing guitar": {
+    "acoustic_folk": 0.7,
+    "acoustic_guitar": 0.85,
+    "indie_pop": 0.5
+  },
+  "playing harp": {
+    "classical": 0.7,
+    "orchestral": 0.6,
+    "string_section": 0.8,
+    "violin": 0.85
+  },
+  "playing ice hockey": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "playing keyboard": {
+    "classical": 0.6,
+    "emotional": 0.4,
+    "piano": 0.9,
+    "solo_piano": 0.7
+  },
+  "playing organ": {
+    "classical": 0.6,
+    "emotional": 0.4,
+    "piano": 0.9,
+    "solo_piano": 0.7
+  },
+  "playing paintball": {
+    "electronic": 0.6,
+    "exciting": 0.5,
+    "gaming_esports": 0.8,
+    "synthwave": 0.5
+  },
+  "playing piano": {
+    "classical": 0.6,
+    "emotional": 0.4,
+    "piano": 0.9,
+    "solo_piano": 0.7
+  },
+  "playing poker": {
+    "electronic": 0.6,
+    "exciting": 0.5,
+    "gaming_esports": 0.8,
+    "synthwave": 0.5
+  },
+  "playing saxophone": {
+    "brass_section": 0.6,
+    "jazz": 0.75,
+    "saxophone": 0.6,
+    "smooth_jazz": 0.6
+  },
+  "playing tennis": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "playing trombone": {
+    "brass_section": 0.6,
+    "jazz": 0.75,
+    "saxophone": 0.6,
+    "smooth_jazz": 0.6
+  },
+  "playing trumpet": {
+    "brass_section": 0.6,
+    "jazz": 0.75,
+    "saxophone": 0.6,
+    "smooth_jazz": 0.6
+  },
+  "playing ukulele": {
+    "acoustic_folk": 0.7,
+    "acoustic_guitar": 0.85,
+    "indie_pop": 0.5
+  },
+  "playing violin": {
+    "classical": 0.7,
+    "orchestral": 0.6,
+    "string_section": 0.8,
+    "violin": 0.85
+  },
+  "playing volleyball": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "presenting weather forecast": {
+    "corporate_presentation": 0.8,
+    "graduation": 0.4,
+    "inspiring": 0.65,
+    "uplifting": 0.6
+  },
+  "pull ups": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "punching bag": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "punching person (boxing)": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "sports_action": 0.85,
+    "tense": 0.7,
+    "workout_fitness": 0.6
+  },
+  "push up": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "reading book": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "reading newspaper": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "riding a bike": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding camel": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding elephant": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding mechanical bull": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding mountain bike": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding mule": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding or walking with horse": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding scooter": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "riding unicycle": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "robot dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "rock climbing": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "running on treadmill": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "sailing": {
+    "indie_rock": 0.4,
+    "nature_documentary": 0.6,
+    "road_trip": 0.75,
+    "travel_vlog": 0.75,
+    "uplifting": 0.5
+  },
+  "salsa dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "scuba diving": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "shaking hands": {
+    "corporate_presentation": 0.8,
+    "graduation": 0.4,
+    "inspiring": 0.65,
+    "uplifting": 0.6
+  },
+  "shooting basketball": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "sports_action": 0.85,
+    "tense": 0.7,
+    "workout_fitness": 0.6
+  },
+  "shooting goal (soccer)": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "sports_action": 0.85,
+    "tense": 0.7,
+    "workout_fitness": 0.6
+  },
+  "skateboarding": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "skiing (not slalom or crosscountry)": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "skiing crosscountry": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "skiing slalom": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "skydiving": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "slapping": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "snatch weight lifting": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "snowboarding": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "spray painting": {
+    "calm": 0.6,
+    "chillhop": 0.65,
+    "lo_fi": 0.75,
+    "study_focus": 0.85,
+    "tech_product": 0.4
+  },
+  "springboard diving": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "squat": {
+    "electronic": 0.4,
+    "energetic": 0.8,
+    "intense": 0.7,
+    "trap": 0.5,
+    "workout_fitness": 0.9
+  },
+  "stretching arm": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "stretching leg": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "strumming guitar": {
+    "acoustic_folk": 0.7,
+    "acoustic_guitar": 0.85,
+    "indie_pop": 0.5
+  },
+  "surfing crowd": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "surfing water": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "sweeping floor": {
+    "emotional": 0.8,
+    "melancholic": 0.85,
+    "sad": 0.9,
+    "solo_piano": 0.6,
+    "string_section": 0.5
+  },
+  "swimming backstroke": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "swimming breast stroke": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "swimming butterfly stroke": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "swing dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "sword fighting": {
+    "aggressive": 0.8,
+    "dramatic": 0.75,
+    "horror_thriller": 0.5,
+    "intense": 0.85,
+    "metal": 0.4,
+    "tense": 0.7
+  },
+  "tai chi": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "tango dancing": {
+    "edm": 0.5,
+    "emotional": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "piano": 0.4,
+    "pop": 0.5,
+    "romantic": 0.85,
+    "tender": 0.6,
+    "wedding": 0.7
+  },
+  "tap dancing": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  },
+  "tickling": {
+    "baby_family": 0.6,
+    "happy": 0.85,
+    "joyful": 0.8,
+    "playful": 0.75,
+    "ukulele": 0.4
+  },
+  "tossing salad": {
+    "acoustic_folk": 0.5,
+    "bossa_nova": 0.4,
+    "cheerful": 0.6,
+    "cooking_food": 0.9,
+    "playful": 0.6
+  },
+  "unboxing": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "using computer": {
+    "calm": 0.6,
+    "chillhop": 0.65,
+    "lo_fi": 0.75,
+    "study_focus": 0.85,
+    "tech_product": 0.4
+  },
+  "water skiing": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "windsurfing": {
+    "electronic": 0.4,
+    "energetic": 0.85,
+    "exciting": 0.8,
+    "intense": 0.6,
+    "sports_action": 0.9
+  },
+  "wrestling": {
+    "epic": 0.6,
+    "hip_hop": 0.4,
+    "intense": 0.75,
+    "sports_action": 0.85,
+    "workout_fitness": 0.6
+  },
+  "writing": {
+    "calm": 0.6,
+    "chillhop": 0.65,
+    "lo_fi": 0.75,
+    "study_focus": 0.85,
+    "tech_product": 0.4
+  },
+  "yawning": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "yoga": {
+    "ambient": 0.6,
+    "calm": 0.85,
+    "meditation_yoga": 0.8,
+    "peaceful": 0.8,
+    "relaxing": 0.8,
+    "study_focus": 0.5
+  },
+  "zumba": {
+    "edm": 0.5,
+    "energetic": 0.8,
+    "funky": 0.6,
+    "groovy": 0.7,
+    "party": 0.75,
+    "pop": 0.5
+  }
+}
