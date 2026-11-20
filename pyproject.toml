@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-bgm-engine"
+version = "0.1.0"
+description = "Local-first scene- and pacing-aware video background music recommendation and mastering engine"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy>=1.26,<2.2",
+    "scipy>=1.12",
+    "pyyaml>=6.0",
+    "pydantic>=2.7",
+    "qdrant-client>=1.11",
+    "opencv-python>=4.10",
+    "av>=12.0",
+    "eva-decord>=0.6.1",
+    "librosa>=0.10.2",
+    "soundfile>=0.12.1",
+    "pyloudnorm>=0.1.1",
+    "transformers>=4.44",
+    "accelerate>=0.34",
+    "timm>=1.0.9",
+    "einops>=0.8.0",
+    "psutil>=6.0",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.6",
+]
+audio-extra = [
+    "demucs>=4.0.1",
+    "laion-clap>=1.1.4",
+]
+ui = [
+    "PySide6>=6.7",
+    "gradio>=4.44",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v -s"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

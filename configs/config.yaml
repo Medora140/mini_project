@@ -1,0 +1,86 @@
+paths:
+  music_inbox: "data/music_inbox"
+  catalog_audio: "data/catalog_audio"
+  qdrant_dir: "data/qdrant_local"
+  cache_dir: "data/cache"
+  sqlite_db: "data/tracks.db"
+  tag_bank_pt: "data/tag_bank.pt"
+  calibration_json: "data/calibration.json"
+  canonical_tags_yaml: "configs/canonical_tags.yaml"
+  kinetics_tag_map_json: "configs/kinetics_tag_map.json"
+
+hardware:
+  device: "cuda"
+  dtype: "float16"
+  max_steady_vram_gb: 4.8
+  cpu_workers: 8
+
+qdrant:
+  collection_name: "bgm_tracks_v1"
+  vector_size: 512
+  distance: "Cosine"
+
+audio_worker:
+  clap_model_id: "laion/larger_clap_music_and_speech"
+  sample_rate: 48000
+  silence_threshold_dbfs: -55.0
+  min_silence_duration_sec: 0.5
+  top_k_tags: 8
+
+video_engine:
+  motion_fps: 8
+  flow_resize: [256, 256]
+  window_min_sec: 4.5
+  window_max_sec: 10.0
+  videomae_frames: 16
+  videomae_burst_sec: 2.5
+  internvideo_frames: 8
+  vad_sample_rate: 16000
+  vad_closing_gap_sec: 1.2
+  farneback:
+    pyr_scale: 0.5
+    levels: 3
+    winsize: 15
+    iterations: 3
+    poly_n: 5
+    poly_sigma: 1.2
+
+router:
+  min_multi_chapter_video_sec: 30.0
+  min_chapter_dwell_sec: 15.0
+  occasion_margin_threshold: 0.15
+  suspense_flow_drop_ratio: 0.15
+  suspense_blackout_luma: 12.0
+  suspense_lookback_sec: 4.0
+
+retrieval:
+  sparse_top_tags: 5
+  tier1_bpm_tol: 12.0
+  tier2_bpm_tol: 25.0
+  min_candidates_before_relax: 15
+  tier3_soft_occasion_boost: 0.25
+  mmr_diversity: 0.35
+  mmr_top_n: 50
+  weights:
+    clap_sim: 0.35
+    tag_jaccard: 0.20
+    arc_sim: 0.15
+    bpm_penalty: 0.15
+    va_penalty: 0.10
+    vocal_penalty: 0.25
+
+mastering:
+  target_lufs_solo: -16.0
+  target_lufs_dialogue: -20.0
+  atempo_min: 0.97
+  atempo_max: 1.03
+  micro_fade_ms: 50
+  crossfade_sec: 1.5
+  crossfade_max_bpm_diff_pct: 0.12
+  clean_fade_sec: 0.8
+  duck_db: -14.0
+  duck_attack_ms: 250
+  duck_release_ms: 400
+  suspense_dip_db: -18.0
+  suspense_lowpass_hz: 400
+  suspense_swell_ms: 150
