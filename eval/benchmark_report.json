@@ -1,0 +1,22 @@
+{
+  "video_duration_sec": 30.0,
+  "resolution": "1920x1080",
+  "branch_a_model": "microsoft/xclip-base-patch32",
+  "videomae_model": "MCG-NJU/videomae-base-finetuned-kinetics",
+  "peak_vram_gb": 0.59,
+  "process_ram_gb": 1.963,
+  "stage_timings_sec": {
+    "vad": 0.489,
+    "decode_and_motion": 1.786,
+    "vision_gpu": 1.609,
+    "narrative_router": 0.025,
+    "total": 4.035,
+    "retrieval_sec": 0.0071,
+    "mastering_sec": 2.232
+  },
+  "mastering_qa": {
+    "duration_drift_ms": 0.0,
+    "target_lufs": -16.0,
+    "measured_pre_duck_lufs": -16.04
+  }
+}

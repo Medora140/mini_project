@@ -1,0 +1,12 @@
+{
+  "evaluation_mode": "catalog_pseudo_queries",
+  "num_queries": 15,
+  "recall_at_k": {
+    "R@1": 1.0,
+    "R@5": 1.0,
+    "R@10": 1.0
+  },
+  "mrr": 1.0,
+  "ild_raw_cosine_top5": 0.2686,
+  "ild_mmr_035_top5": 0.4401
+}
