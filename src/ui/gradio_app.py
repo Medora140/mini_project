@@ -1,5 +1,3 @@
-# Full Gradio Blocks application wired directly to EngineController, supporting all 9 workflow steps, live mood re-ranking, chapter-by-chapter track assignment, optional MusicGen generation, and audio replacement vs. speech-ducked export.
-
 import atexit
 import inspect
 from pathlib import Path
@@ -24,9 +22,7 @@ from src.ui.gradio_styles import (
 MODE_SINGLE_LABEL = "Single Song"
 MODE_MULTI_LABEL = "Multi-Song Chapter Timeline"
 
-AUDIO_REPLACE_LABEL = "Replace original audio (BGM only)"
-AUDIO_RETAIN_LABEL = "Retain original audio (duck BGM under detected speech)"
-
+TOP_K_RECOMMENDATIONS = 3
 SUPPORTED_VIDEO_EXTS = [".mp4", ".mov", ".mkv", ".avi"]
 TRACK_TABLE_HEADERS = ["Rank", "Title", "Score", "BPM", "Key", "Vocal Ratio", "Top Tags"]
 
@@ -54,13 +50,13 @@ def _active_track_list(
         return []
     if mode_label == MODE_MULTI_LABEL and recs.get("chapters"):
         idx = max(0, min(int(active_chapter_id), len(recs["chapters"]) - 1))
-        return list(recs["chapters"][idx].get("top_k_tracks", []))
-    return list(recs.get("single_song_top_k", []))
+        return list(recs["chapters"][idx].get("top_k_tracks", []))[:TOP_K_RECOMMENDATIONS]
+    return list(recs.get("single_song_top_k", []))[:TOP_K_RECOMMENDATIONS]
 
 
 def _tracks_to_table_rows(tracks: list[dict[str, Any]]) -> list[list[Any]]:
     rows: list[list[Any]] = []
-    for idx, tr in enumerate(tracks, start=1):
+    for idx, tr in enumerate(tracks[:TOP_K_RECOMMENDATIONS], start=1):
         tags = ", ".join(str(t).replace("_", " ") for t in tr.get("top_tags", [])[:5])
         rows.append(
             [
@@ -78,7 +74,7 @@ def _tracks_to_table_rows(tracks: list[dict[str, Any]]) -> list[list[Any]]:
 
 def _tracks_to_dropdown_choices(tracks: list[dict[str, Any]]) -> list[tuple[str, str]]:
     choices: list[tuple[str, str]] = []
-    for idx, tr in enumerate(tracks, start=1):
+    for idx, tr in enumerate(tracks[:TOP_K_RECOMMENDATIONS], start=1):
         rank = tr.get("rank", idx)
         title = str(tr.get("title", tr.get("track_id", "")))
         bpm = float(tr.get("bpm", 0.0))
@@ -122,7 +118,9 @@ def _default_track_id(
     return str(tracks[0]["track_id"])
 
 
-def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.Blocks, EngineController]:
+def build_gradio_studio(
+    controller: EngineController | None = None,
+) -> tuple[gr.Blocks, EngineController]:
     ctrl = controller or EngineController()
     theme = build_studio_theme()
 
@@ -164,7 +162,11 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
             # ===== LEFT COLUMN: VIDEO STAGE, SUMMARY & EXPORT =====
             with gr.Column(scale=5):
                 with gr.Group(elem_classes=["studio-panel"]):
-                    gr.HTML(render_step_header("1", "Video Input & Analysis", ".mp4 · .mov · .mkv · .avi"))
+                    gr.HTML(
+                        render_step_header(
+                            "1", "Video Input & Analysis", ".mp4 · .mov · .mkv · .avi"
+                        )
+                    )
                     video_input = gr.Video(
                         label="Source Video",
                         sources=["upload"],
@@ -181,11 +183,12 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     summary_html = gr.HTML(render_summary_html(None, None))
 
                 with gr.Group(elem_classes=["studio-panel"]):
-                    gr.HTML(render_step_header("5", "Master & Export Video", "Beat-locked FFmpeg mux"))
-                    radio_audio_mix = gr.Radio(
-                        label="Original video audio handling",
-                        choices=[AUDIO_REPLACE_LABEL, AUDIO_RETAIN_LABEL],
-                        value=AUDIO_REPLACE_LABEL,
+                    gr.HTML(
+                        render_step_header(
+                            "5",
+                            "Master & Export Video",
+                            "Replaces original audio · Beat-locked FFmpeg mux",
+                        )
                     )
                     txt_export_name = gr.Textbox(
                         label="Output filename (optional)",
@@ -232,11 +235,13 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                             label="Arousal Shift  (Calm ← → Intense)",
                         )
                     with gr.Row():
-                        btn_reset_mood = gr.Button("Reset mood sliders", variant="secondary", scale=0)
-                        mood_hint_html = gr.HTML(
+                        btn_reset_mood = gr.Button(
+                            "Reset mood sliders", variant="secondary", scale=0
+                        )
+                        gr.HTML(
                             '<span style="color:var(--text-muted); font-size:12px;">'
-                            'Drag sliders after analysis to re-rank instantly without re-running video models.'
-                            '</span>'
+                            "Drag sliders after analysis to re-rank instantly without re-running video models."
+                            "</span>"
                         )
 
                 # Chapter Timeline Panel (shown in Multi-Song Chapter mode)
@@ -252,12 +257,12 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                         interactive=True,
                     )
 
-                # Recommendations & Audio Preview
+                # Top-3 Recommendations & Audio Preview
                 with gr.Group(elem_classes=["studio-panel"]):
                     gr.HTML(
                         render_step_header(
                             "4",
-                            "Recommended Soundtracks & Preview",
+                            "Top-3 Recommended Soundtracks & Preview",
                             "Click any row or choose from dropdown",
                         )
                     )
@@ -288,9 +293,9 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                 ):
                     gr.HTML(
                         '<p style="color:var(--text-secondary); font-size:13px; margin:0 0 8px 0;">'
-                        'Temporarily offloads video encoders from GPU VRAM, synthesizes a custom track '
-                        'conditioned on your video’s detected cues and pacing, then restores vision models.'
-                        '</p>'
+                        "Temporarily offloads video encoders from GPU VRAM, synthesizes a custom track "
+                        "conditioned on your video’s detected cues and pacing, then restores vision models."
+                        "</p>"
                     )
                     with gr.Row():
                         txt_musicgen_hint = gr.Textbox(
@@ -409,7 +414,7 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
         def on_video_player_uploaded(file_val: Any):
             """Syncs drag-and-drop directly onto gr.Video without re-setting video_input."""
             res = list(on_video_selected(file_val))
-            res[6] = gr.update()  # Keep gr.Video as-is to avoid reload flicker
+            res[6] = gr.update()
             return tuple(res)
 
         def on_analyze_video(
@@ -445,14 +450,17 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     vpath,
                     valence_offset=float(valence_off),
                     arousal_offset=float(arousal_off),
-                    top_k=10,
+                    top_k=TOP_K_RECOMMENDATIONS,
                     use_cache=bool(use_cache),
                 )
-                progress(0.85, desc="Preparing Single-Song and Chapter recommendations...")
+                progress(0.85, desc="Preparing Top-3 Single-Song and Chapter recommendations...")
 
                 rec_mode = (
                     MODE_MULTI_LABEL
-                    if (recs.get("recommended_mode") == "multi_song" and len(recs.get("chapters", [])) > 1)
+                    if (
+                        recs.get("recommended_mode") == "multi_song"
+                        and len(recs.get("chapters", [])) > 1
+                    )
                     else MODE_SINGLE_LABEL
                 )
                 single_tid = (
@@ -566,7 +574,7 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     analysis,
                     valence_offset=float(valence_off),
                     arousal_offset=float(arousal_off),
-                    top_k=10,
+                    top_k=TOP_K_RECOMMENDATIONS,
                 )
                 new_single = (
                     str(recs["single_song_top_k"][0]["track_id"])
@@ -582,8 +590,9 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     analysis, recs, mode_label, new_single, new_ch_map, active_ch
                 )
                 msg = (
-                    f"Re-ranked recommendations for Valence {valence_off:+.2f}, "
-                    f"Arousal {arousal_off:+.2f} ({recs.get('retrieval_latency_ms', 0.0):.1f} ms)."
+                    f"Re-ranked Top-{TOP_K_RECOMMENDATIONS} recommendations for Valence "
+                    f"{valence_off:+.2f}, Arousal {arousal_off:+.2f} "
+                    f"({recs.get('retrieval_latency_ms', 0.0):.1f} ms)."
                 )
                 return (
                     recs,
@@ -737,16 +746,21 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     progress_cb=_cb,
                 )
 
-                # Copy recommendations before mutating and attach the custom track at rank 0
                 updated_recs = {
                     **recs,
-                    "single_song_top_k": [custom_track, *recs.get("single_song_top_k", [])],
+                    "single_song_top_k": [
+                        custom_track,
+                        *recs.get("single_song_top_k", []),
+                    ][:TOP_K_RECOMMENDATIONS],
                     "chapters": [dict(c) for c in recs.get("chapters", [])],
                 }
 
                 if mode_label == MODE_MULTI_LABEL and updated_recs["chapters"]:
                     idx = max(0, min(int(active_ch), len(updated_recs["chapters"]) - 1))
-                    ch_tracks = [custom_track, *updated_recs["chapters"][idx].get("top_k_tracks", [])]
+                    ch_tracks = [
+                        custom_track,
+                        *updated_recs["chapters"][idx].get("top_k_tracks", []),
+                    ][:TOP_K_RECOMMENDATIONS]
                     updated_recs["chapters"][idx]["top_k_tracks"] = ch_tracks
                     chapter_map = {**chapter_map, int(idx): str(custom_track["track_id"])}
                 else:
@@ -792,7 +806,6 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
             mode_label: str,
             single_tid: str | None,
             chapter_map: dict[int, str],
-            audio_mix_choice: str,
             custom_filename: str,
             progress=gr.Progress(),
         ):
@@ -806,7 +819,6 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
             try:
                 progress(0.20, desc="Building beat-locked mastering timeline...")
                 mode_key = "single_song" if mode_label == MODE_SINGLE_LABEL else "multi_song"
-                replace_original = audio_mix_choice == AUDIO_REPLACE_LABEL
 
                 export_dir = PROJECT_ROOT / "data" / "exports"
                 export_dir.mkdir(parents=True, exist_ok=True)
@@ -815,8 +827,7 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     safe_stem = Path(raw_name).stem
                     out_path = export_dir / f"{safe_stem}.mp4"
                 else:
-                    suffix = "bgm_only" if replace_original else "bgm_ducked"
-                    out_path = export_dir / f"{Path(vpath).stem}_{suffix}.mp4"
+                    out_path = export_dir / f"{Path(vpath).stem}_bgm.mp4"
 
                 progress(0.55, desc="Normalizing loudness and muxing via FFmpeg...")
                 res = ctrl.export_mastered_video(
@@ -826,7 +837,7 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                     selected_single_track_id=single_tid,
                     chapter_track_map=chapter_map,
                     output_video_path=out_path,
-                    replace_original_audio=replace_original,
+                    replace_original_audio=True,
                 )
                 progress(1.0, desc="Export complete")
 
@@ -910,7 +921,14 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
 
         radio_mode.input(
             on_mode_change,
-            inputs=[radio_mode, st_analysis, st_recs, st_single_tid, st_chapter_map, st_active_chapter],
+            inputs=[
+                radio_mode,
+                st_analysis,
+                st_recs,
+                st_single_tid,
+                st_chapter_map,
+                st_active_chapter,
+            ],
             outputs=[
                 st_single_tid,
                 st_chapter_map,
@@ -979,12 +997,27 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
         ]
         dd_track.input(
             on_track_dropdown_pick,
-            inputs=[dd_track, st_analysis, st_recs, radio_mode, st_single_tid, st_chapter_map, st_active_chapter],
+            inputs=[
+                dd_track,
+                st_analysis,
+                st_recs,
+                radio_mode,
+                st_single_tid,
+                st_chapter_map,
+                st_active_chapter,
+            ],
             outputs=track_assign_outputs,
         )
         tbl_tracks.select(
             on_table_row_click,
-            inputs=[st_analysis, st_recs, radio_mode, st_single_tid, st_chapter_map, st_active_chapter],
+            inputs=[
+                st_analysis,
+                st_recs,
+                radio_mode,
+                st_single_tid,
+                st_chapter_map,
+                st_active_chapter,
+            ],
             outputs=track_assign_outputs,
         )
 
@@ -1023,7 +1056,6 @@ def build_gradio_studio(controller: EngineController | None = None) -> tuple[gr.
                 radio_mode,
                 st_single_tid,
                 st_chapter_map,
-                radio_audio_mix,
                 txt_export_name,
             ],
             outputs=[export_status_html, video_output, file_download],
