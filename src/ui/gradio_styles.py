@@ -459,7 +459,7 @@ def render_summary_html(
     chapters = recs.get("chapters", [])
     rec_mode = recs.get("recommended_mode", "single_song")
     sp = analysis.get("single_song_profile", {})
-    query_tags = recs.get("single_song_query_tags", [])
+    query_tags = sp.get("visual_cues", [])
     suspense_events = analysis.get("suspense_events", [])
     tel = analysis.get("telemetry", {})
     total_sec = tel.get("timings_sec", {}).get("total")
@@ -477,7 +477,7 @@ def render_summary_html(
     tags_html = "".join(
         f'<span class="badge-pill badge-blue">{html.escape(t.replace("_", " "))}</span>'
         for t in query_tags
-    )
+    ) or '<span class="metric-hint">No corroborated visual cues</span>'
     badges = [f'<span class="badge-pill badge-emerald">Recommended: {mode_label}</span>']
     if sp.get("occasion_lock"):
         badges.append(

@@ -12,9 +12,10 @@ from typing import Any, Callable
 import librosa
 from tqdm import tqdm
 
-from src.audio_worker.build_tag_bank import build_tag_bank, tag_bank_signature
+from src.audio_worker.build_tag_bank import build_tag_bank, load_canonical_tags, tag_bank_signature
 from src.audio_worker.calibrate_catalog import compute_and_save_calibration
 from src.audio_worker.clap_embedder import ClapAudioEmbedder
+from src.audio_worker.semantic_tags import classify_track, read_audio_labels, source_occasion
 from src.audio_worker.structure_analyzer import analyze_track_structure
 from src.audio_worker.vocal_check import estimate_vocal_ratio
 from src.common.config import load_config
@@ -23,21 +24,6 @@ from src.common.hashing import compute_sha256, track_id_from_sha256
 from src.common.vector_store import LocalVectorStore
 
 SUPPORTED_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
-
-
-def _infer_occasion_from_path(
-    filepath: Path, title: str, known_occasions: set[str]
-) -> str | None:
-    """Checks folder names and track title tokens for curated occasion tags."""
-    def normalize(text: str) -> str:
-        return "_".join(re.findall(r"[a-z0-9]+", text.lower()))
-
-    for part in (title, *reversed(filepath.parent.parts)):
-        normalized = "_" + normalize(part) + "_"
-        for occasion in sorted(known_occasions, key=lambda tag: (-len(tag), tag)):
-            if f"_{occasion}_" in normalized:
-                return occasion
-    return None
 
 
 def ingest_single_file(
@@ -117,16 +103,17 @@ def ingest_single_file(
                 device=cfg["hardware"]["device"],
             )
 
-        path_occasion = _infer_occasion_from_path(filepath, title, known_occasions)
-        final_occasion = path_occasion or clap_res["occasion"]
+        embedded = read_audio_labels(managed_path)
+        inbox = Path(cfg["resolved_paths"]["music_inbox"])
+        occasion, source = source_occasion(filepath, title, known_occasions, inbox, embedded)
+        tags, categories, _ = load_canonical_tags(cfg["resolved_paths"]["canonical_tags_yaml"])
+        semantic = classify_track(
+            clap_res.get("raw_tag_scores", clap_res["tag_scores"]),
+            dict(zip(tags, categories, strict=True)), title, embedded, occasion, source,
+            int(cfg["audio_worker"]["top_k_tags"]),
+        )
 
-        metadata = {
-            **struct,
-            "vocal_ratio": vocal_ratio,
-            "top_tags": clap_res["top_tags"],
-            "tag_scores": clap_res["tag_scores"],
-            "occasion": final_occasion,
-        }
+        metadata = {**struct, **semantic, "vocal_ratio": vocal_ratio}
 
         payload = {
             "track_id": tid,
@@ -140,6 +127,8 @@ def ingest_single_file(
             "energy_arc": metadata["energy_arc"],
             "top_tags": metadata["top_tags"],
             "occasion": metadata["occasion"],
+            "occasion_source": metadata["occasion_source"],
+            "declared_tags": metadata["declared_tags"],
             "somber_margin": float(clap_res.get("somber_margin", 0.0)),
         }
 
@@ -187,7 +176,7 @@ def run_batch_ingest(
         ) as vstore,
     ):
         analysis_config = {
-            "version": 2,
+            "version": 3,
             "bank": tag_bank_signature(cfg),
             "acoustic": cfg["audio_worker"],
             "use_demucs": use_demucs,
@@ -206,7 +195,7 @@ def run_batch_ingest(
         inbox_files = sorted(
             (p for p in inbox_dir.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS),
             key=lambda p: (
-                _infer_occasion_from_path(p, p.stem, known_occasions) is None,
+                source_occasion(p, p.stem, known_occasions, inbox_dir)[0] is None,
                 bool(re.search(r" \(\d+\)$", p.stem)),
                 str(p).casefold(),
             ),

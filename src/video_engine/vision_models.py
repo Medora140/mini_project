@@ -17,6 +17,7 @@ from transformers import (
     XCLIPProcessor,
 )
 
+from src.common.context_tags import EVENT_CUES
 from src.video_engine.color_mood import compute_log_chroma_features
 from src.video_engine.kinetics_mapper import build_or_load_kinetics_map, project_kinetics_to_tags
 from src.video_engine.media_loader import VideoMetadata, sample_frames_at_timestamps
@@ -134,6 +135,11 @@ class WarmVisionManager:
             cfg["resolved_paths"]["canonical_tags_yaml"]
         )
 
+        self.detailed_event_tags = [tag for tag in self.tags if tag in EVENT_CUES]
+        self.visual_prompts.extend(
+            f"a video showing {EVENT_CUES[tag][0]}" for tag in self.detailed_event_tags
+        )
+
         # --- Branch A: InternVideo2-CLIP with automatic X-CLIP fallback ---
         self.branch_a_backend = "xclip"
         self.branch_a_model_id = ve_cfg.get("fallback_clip_model_id", "microsoft/xclip-base-patch32")
@@ -236,7 +242,7 @@ class WarmVisionManager:
         self.videomae_model.to(device=self.device, dtype=self.dtype).eval()
 
     def _score_branch_a(self, frames_8: np.ndarray) -> np.ndarray:
-        """Returns 150-dim cosine similarity array for an 8-frame RGB clip."""
+        """Score canonical prompts and concrete event descriptions for an 8-frame clip."""
         with torch.no_grad():
             if self.branch_a_backend == "internvideo2":
                 # Standard [1, T, C, H, W] normalized tensor path for InternVideo2_CLIP_S
@@ -350,6 +356,11 @@ class WarmVisionManager:
                     "top_actions": [{"label": lbl, "prob": prob} for lbl, prob in top_actions],
                     "top_tags": top_10,
                     "all_tag_scores": fused_scores,
+                    "detailed_event_scores": dict(zip(
+                        self.detailed_event_tags,
+                        (round(float(x), 4) for x in sims_a[len(self.tags):]),
+                        strict=True,
+                    )),
                     "color_valence": color_stats["color_valence"],
                     "color_arousal": color_stats["color_arousal"],
                     "valence": win_valence,

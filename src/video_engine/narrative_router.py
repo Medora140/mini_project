@@ -4,7 +4,9 @@ from typing import Any
 
 import numpy as np
 
+from src.common.context_tags import MOOD_GROUP_BY_TAG
 from src.common.semantics import FUNERAL, apply_funeral_context, funeral_context
+from src.video_engine.cue_selection import choose_visual_context, select_visual_cues
 
 SUSPENSE_ACTION_TAGS = {
     "tense",
@@ -162,9 +164,10 @@ def _summarize_chapter(
     tag_scores = {t: round(float(v), 4) for t, v in zip(tag_order, mean_vec)}
     top_tags = dict(sorted(tag_scores.items(), key=lambda x: x[1], reverse=True)[:10])
 
-    occ_lock, occ_margin = detect_chapter_occasion(
+    strong_occasion, occ_margin = detect_chapter_occasion(
         tag_scores, occasion_tags, margin_threshold=margin_threshold
     )
+    occ_lock, evidence = choose_visual_context(ch_windows, occasion_tags, strong_occasion)
 
     mean_v = round(float(np.mean([float(w["valence"]) for w in ch_windows])), 4)
     mean_a = round(float(np.mean([float(w["arousal"]) for w in ch_windows])), 4)
@@ -183,6 +186,7 @@ def _summarize_chapter(
         "detected_mood": detected_mood,
         "occasion_lock": occ_lock,
         "occasion_margin": occ_margin,
+        "occasion_context": evidence,
         "target_bpm": target_bpm,
         "valence": mean_v,
         "arousal": mean_a,
@@ -200,6 +204,7 @@ def build_narrative_plan(
     tag_order: list[str],
     occasion_tags: list[str],
     cfg: dict[str, Any],
+    tag_categories: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     rt_cfg = cfg["router"]
     min_multi_sec = float(rt_cfg["min_multi_chapter_video_sec"])
@@ -286,9 +291,10 @@ def build_narrative_plan(
     # Slightly emphasize high-variance tags so climax moods aren't washed out by static frames
     tivm_pooled = global_mean + 0.25 * global_std
     global_tag_scores = {t: round(float(v), 4) for t, v in zip(tag_order, tivm_pooled)}
-    global_occ, global_occ_margin = detect_chapter_occasion(
+    strong_global, global_occ_margin = detect_chapter_occasion(
         global_tag_scores, occasion_tags, margin_threshold=occ_margin
     )
+    global_occ, evidence = choose_visual_context(windows, occasion_tags, strong_global)
 
     single_song_profile = {
         "target_bpm": float(motion_summary["global_target_bpm"]),
@@ -298,6 +304,7 @@ def build_narrative_plan(
         "energy_arc": list(motion_summary["energy_arc"]),
         "occasion_lock": global_occ,
         "occasion_margin": global_occ_margin,
+        "occasion_context": evidence,
         "top_tags": dict(sorted(global_tag_scores.items(), key=lambda x: x[1], reverse=True)[:10]),
         "tag_scores_tivm": global_tag_scores,
     }
@@ -318,9 +325,32 @@ def build_narrative_plan(
         apply_funeral_context(single_song_profile, global_funeral)
 
     for chapter, local_funeral in zip(chapters, local_contexts, strict=True):
-        context = local_funeral or single_song_profile.get("occasion_context")
+        inherited_funeral = (
+            single_song_profile.get("occasion_context")
+            if single_song_profile["occasion_lock"] == FUNERAL else None
+        )
+        context = local_funeral or inherited_funeral
         if context and chapter["occasion_lock"] in (None, FUNERAL):
             apply_funeral_context(chapter, context)
+
+    categories = tag_categories or {
+        tag: "occasion" if tag in occasion_tags else "mood" if tag in MOOD_GROUP_BY_TAG else ""
+        for tag in tag_order
+    }
+    profiles = [
+        (single_song_profile, windows, global_tag_scores),
+        *((chapter, group, chapter["tag_scores_mean"])
+          for chapter, group in zip(chapters, chapter_groups, strict=True)),
+    ]
+    for profile, group, scores in profiles:
+        occasion = profile["occasion_lock"]
+        accepted = select_visual_cues(scores, group, categories, occasion)
+        profile["visual_cues"] = list(accepted)
+        if occasion != FUNERAL or "retrieval_tags" not in profile:
+            profile["retrieval_tags"] = accepted
+        if "detected_mood" in profile and occasion != FUNERAL:
+            moods = [tag.replace("_", " ") for tag in accepted if categories.get(tag) == "mood"]
+            profile["detected_mood"] = " / ".join(moods) or "balanced"
 
     recommended_mode = "multi_song" if len(chapters) > 1 else "single_song"
 

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     top_tags_json TEXT,
     tag_scores_json TEXT,
     occasion TEXT,
+    semantic_metadata_json TEXT,
     indexed_status TEXT NOT NULL DEFAULT 'PENDING',
     error_message TEXT,
     updated_at TEXT NOT NULL
@@ -63,6 +64,9 @@ class TrackDB:
             self.conn.execute("PRAGMA journal_mode=WAL;")
             self.conn.execute("PRAGMA synchronous=NORMAL;")
             self.conn.executescript(SCHEMA_SQL)
+            columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(tracks)")}
+            if "semantic_metadata_json" not in columns:
+                self.conn.execute("ALTER TABLE tracks ADD COLUMN semantic_metadata_json TEXT")
             self.conn.commit()
 
     def close(self) -> None:
@@ -130,6 +134,7 @@ class TrackDB:
                     top_tags_json = ?,
                     tag_scores_json = ?,
                     occasion = ?,
+                    semantic_metadata_json = ?,
                     indexed_status = 'INDEXED',
                     error_message = NULL,
                     updated_at = ?
@@ -153,6 +158,10 @@ class TrackDB:
                     json.dumps(metadata["top_tags"]),
                     json.dumps(metadata.get("tag_scores", {})),
                     metadata.get("occasion"),
+                    json.dumps({
+                        "occasion_source": metadata.get("occasion_source"),
+                        "declared_tags": metadata.get("declared_tags", {}),
+                    }),
                     _utc_now(),
                     track_id,
                 ),

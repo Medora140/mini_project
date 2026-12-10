@@ -4,9 +4,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from qdrant_client.models import FieldCondition, Filter, MatchValue, Range
+from qdrant_client.models import FieldCondition, Filter, IsEmptyCondition, MatchValue, PayloadField
 
 from src.audio_worker.build_tag_bank import load_validated_tag_bank
+from src.common.context_tags import (
+    CONFLICTING_MOODS, HIGH_INTENSITY_GENRES, LOW_INTENSITY_GENRES,
+    MOOD_GROUP_BY_TAG, SUPPORTING_EVENTS,
+)
 from src.common.semantics import FUNERAL, is_funeral_fit
 from src.common.vector_store import LocalVectorStore
 
@@ -62,6 +66,7 @@ class HybridTrackSearcher:
 
         bank = load_validated_tag_bank(tag_bank_path, cfg)
         self.tags: list[str] = bank["tags"]
+        self.tag_categories = dict(zip(self.tags, bank["categories"], strict=True))
         self.tag_to_idx: dict[str, int] = {t: i for i, t in enumerate(self.tags)}
         values = bank["embeddings"].float().numpy()
         self.tag_embeddings = values / np.linalg.norm(values, axis=1, keepdims=True)
@@ -74,18 +79,22 @@ class HybridTrackSearcher:
         tag_scores: dict[str, float],
         top_k: int | None = None,
         temperature: float = 0.08,
+        occasion_lock: str | None = None,
     ) -> tuple[np.ndarray, list[str]]:
         """
         Zeroes out all tags outside Top-K (default 5) and projects the sparse
         probability vector into CLAP audio space via `sparse_probs @ tag_bank.pt`.
         """
         k = int(top_k or self.ret_cfg["sparse_top_tags"])
+        confirmed = {occasion_lock} | set(SUPPORTING_EVENTS.get(occasion_lock, ()))
         valid = [
             (tag, float(score)) for tag, score in tag_scores.items()
-            if tag in self.tag_to_idx and np.isfinite(score)
+            if tag in self.tag_to_idx and np.isfinite(score) and score > 0
+            and (self.tag_categories[tag] != "occasion" or tag in confirmed)
         ]
         if not valid:
-            vec = np.mean(self.tag_embeddings, axis=0)
+            neutral = [self.tag_to_idx[tag] for tag in ("calm", "emotional", "cinematic") if tag in self.tag_to_idx]
+            vec = np.mean(self.tag_embeddings[neutral], axis=0) if neutral else self.tag_embeddings[0].copy()
             vec /= np.linalg.norm(vec) + 1e-9
             return vec.astype(np.float32), []
 
@@ -120,62 +129,72 @@ class HybridTrackSearcher:
         )
         return list(res.points)
 
-    def _build_filter(
-        self, occasion_lock: str | None, target_bpm: float | None, bpm_tol: float | None
-    ) -> Filter | None:
-        must = []
+    @staticmethod
+    def _context_filter(occasion_lock: str | None) -> Filter:
+        allowed = [IsEmptyCondition(is_empty=PayloadField(key="occasion"))]
         if occasion_lock:
-            must.append(FieldCondition(key="occasion", match=MatchValue(value=occasion_lock)))
-        if target_bpm is not None and bpm_tol is not None:
-            must.append(
-                FieldCondition(
-                    key="bpm",
-                    range=Range(gte=float(target_bpm - bpm_tol), lte=float(target_bpm + bpm_tol)),
-                )
-            )
-        return Filter(must=must) if must else None
+            allowed.append(FieldCondition(key="occasion", match=MatchValue(value=occasion_lock)))
+        return Filter(should=allowed)
+
+    @staticmethod
+    def _style_penalty(
+        payload: dict[str, Any], cues: list[str], valence: float, arousal: float,
+    ) -> float:
+        declared = payload.get("declared_tags") or {}
+        styles = set(declared.get("genre", ()))
+        moods = {MOOD_GROUP_BY_TAG[tag] for tag in declared.get("mood", ()) if tag in MOOD_GROUP_BY_TAG}
+        cue_moods = {MOOD_GROUP_BY_TAG[tag] for tag in cues if tag in MOOD_GROUP_BY_TAG}
+        incompatible = set().union(*(CONFLICTING_MOODS.get(mood, set()) for mood in cue_moods))
+        penalty = 0.18 if moods and moods <= incompatible and not moods & cue_moods else 0.0
+        if valence <= -0.30 and moods == {"positive"}:
+            penalty = max(penalty, 0.22)
+        if (arousal <= -0.20 and styles & HIGH_INTENSITY_GENRES
+            or arousal >= 0.55 and styles & LOW_INTENSITY_GENRES):
+            penalty = max(penalty, 0.25)
+        return penalty
 
     def search_candidates(
         self,
         tag_scores: dict[str, float],
         target_bpm: float,
         occasion_lock: str | None = None,
+        *,
+        valence: float = 0.0,
+        arousal: float = 0.0,
     ) -> dict[str, Any]:
-        """
-        Executes 3-Tier Cascading Relaxation + MMR (diversity=0.35):
-          Tier 1: occasion (if locked) + BPM +- 12
-          Tier 2: occasion (if locked) + BPM +- 25 (if < min_candidates)
-          Tier 3: drop hard filters -> apply +0.25 soft occasion boost in reranker
-        """
-        query_vec, sparse_top_tags = self.build_sparse_query_vector(tag_scores)
+        """Relax tempo within a scope that excludes unrelated event-specific tracks."""
+        query_vec, sparse_top_tags = self.build_sparse_query_vector(tag_scores, occasion_lock=occasion_lock)
         min_hits = int(self.ret_cfg["min_candidates_before_relax"])
         t1_tol = float(self.ret_cfg["tier1_bpm_tol"])
         t2_tol = float(self.ret_cfg["tier2_bpm_tol"])
         mmr_div = float(self.ret_cfg["mmr_diversity"])
         mmr_top_n = int(self.ret_cfg["mmr_top_n"])
 
-        # Cap threshold to actual catalog size so small catalogs don't needlessly fail Tier 1
         total_points = self.vstore.client.count(collection_name=self.vstore.collection_name).count
         effective_min = min(min_hits, max(1, total_points))
-        limit = max(120, min(total_points, 512))
+        raw_points = self._run_qdrant_query(
+            query_vec,
+            self._context_filter(occasion_lock) if total_points > 512 else None,
+            limit=max(1, min(total_points, 512)),
+        )
+        neutral, exact = [], []
+        for point in raw_points:
+            theme = (point.payload or {}).get("occasion")
+            if theme is None:
+                neutral.append(point)
+            elif theme == occasion_lock:
+                exact.append(point)
+        scoped_out = len(raw_points) - len(neutral) - len(exact)
+        scoped = exact + neutral
 
         if occasion_lock == FUNERAL:
-            # Match solemn context before the tempo gate can exclude a suitable song.
             tier_used = 4
-            points = [
-                point for point in self._run_qdrant_query(query_vec, None, limit=max(1, total_points))
-                if is_funeral_fit(point.payload or {})
-            ]
-        elif total_points <= 512:
-            # All candidates fit in one local response. Reuse the exact cosine scores
-            # through the cascade regardless of which tier is eventually selected.
-            all_points = self._run_qdrant_query(query_vec, None, limit=max(1, total_points))
+            points = [point for point in scoped if is_funeral_fit(point.payload or {})]
+        else:
+            primary = exact if occasion_lock else neutral
             tight, loose = [], []
-            for point in all_points:
-                payload = point.payload or {}
-                if occasion_lock and payload.get("occasion") != occasion_lock:
-                    continue
-                bpm = payload.get("bpm")
+            for point in primary:
+                bpm = (point.payload or {}).get("bpm")
                 if not isinstance(bpm, (float, int)):
                     continue
                 distance = abs(bpm - target_bpm)
@@ -188,26 +207,17 @@ class HybridTrackSearcher:
             elif len(loose) >= effective_min:
                 tier_used, points = 2, loose
             else:
-                tier_used, points = 3, all_points
-        else:
-            tier_used = 1
-            points = self._run_qdrant_query(
-                query_vec, self._build_filter(occasion_lock, target_bpm, t1_tol), limit=limit
-            )
-            if len(points) < effective_min:
-                tier_used = 2
-                points = self._run_qdrant_query(
-                    query_vec, self._build_filter(occasion_lock, target_bpm, t2_tol), limit=limit
-                )
-            if len(points) < effective_min:
-                tier_used = 3
-                points = self._run_qdrant_query(query_vec, None, limit=limit)
+                # Prefer the exact occasion once it can fill the Studio's three
+                # slots. Neutral tracks backfill a small or absent exact pool.
+                tier_used, points = 3, exact if len(exact) >= 3 else scoped
 
         if not points:
             return {
                 "tier_used": tier_used,
                 "sparse_top_tags": sparse_top_tags,
                 "candidates": [],
+                "candidate_count": 0,
+                "scoped_out_count": scoped_out,
             }
 
         def hubness_penalty(point: Any) -> float:
@@ -215,22 +225,31 @@ class HybridTrackSearcher:
             return self.hubness_strength * max(0.0, exposure - self.hubness_mean)
 
         candidate_count = len(points)
-        points = sorted(points, key=lambda pt: (-float(pt.score) + hubness_penalty(pt), str(pt.id)))[:120]
-        cand_vecs = np.array([pt.vector for pt in points], dtype=np.float32)
-        cand_scores = np.array([float(pt.score) - hubness_penalty(pt) for pt in points], dtype=np.float32)
+        scored = []
+        for point in points:
+            corrected = float(point.score) - hubness_penalty(point)
+            penalty = self._style_penalty(point.payload or {}, sparse_top_tags, valence, arousal)
+            scoped_match = occasion_lock is not None and (point.payload or {}).get("occasion") == occasion_lock
+            relevance = corrected - penalty + (0.12 if scoped_match else 0.0)
+            scored.append((point, corrected, penalty, relevance))
+        scored.sort(key=lambda item: (-item[3], str(item[0].id)))
+        scored = scored[:120]
+        cand_vecs = np.array([pt.vector for pt, _, _, _ in scored], dtype=np.float32)
+        cand_scores = np.array([relevance for _, _, _, relevance in scored], dtype=np.float32)
         mmr_indices = mmr_select(
             query_vec, cand_vecs, cand_scores, top_n=mmr_top_n, diversity=mmr_div
         )
 
         candidates = []
         for idx in mmr_indices:
-            pt = points[idx]
+            pt, corrected, penalty, _ = scored[idx]
             payload = dict(pt.payload or {})
             candidates.append(
                 {
                     "track_id": str(pt.id),
                     "clap_sim": float(pt.score),
-                    "clap_corrected": float(cand_scores[idx]),
+                    "clap_corrected": corrected,
+                    "style_penalty": penalty,
                     "hubness_penalty": hubness_penalty(pt),
                     "payload": payload,
                 }
@@ -241,4 +260,5 @@ class HybridTrackSearcher:
             "sparse_top_tags": sparse_top_tags,
             "candidates": candidates,
             "candidate_count": candidate_count,
+            "scoped_out_count": scoped_out,
         }

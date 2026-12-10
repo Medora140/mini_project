@@ -1,6 +1,8 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from src.common.context_tags import AUDIO_EVENT_PROMPTS
+
 FUNERAL = "funeral_memorial"
 SOMBER_TAGS = ("funeral_memorial", "melancholic", "sad", "emotional", "calm")
 CELEBRATORY_OCCASIONS = {
@@ -9,6 +11,7 @@ CELEBRATORY_OCCASIONS = {
 }
 INCOMPATIBLE_FUNERAL_OCCASIONS = CELEBRATORY_OCCASIONS | {"halloween", "horror_thriller"}
 AUDIO_PROMPT_OVERRIDES = {
+    **AUDIO_EVENT_PROMPTS,
     FUNERAL: "solemn, mournful instrumental music for a funeral, memorial, or remembrance",
 }
 SOMBER_ANCHORS = (

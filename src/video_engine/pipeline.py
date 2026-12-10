@@ -34,7 +34,7 @@ class VideoAnalysisPipeline:
 
     def _cache_signature(self) -> str:
         inputs = {
-            "version": 3,
+            "version": 5,
             "hardware": self.cfg["hardware"],
             "vision": self.cfg["video_engine"],
             "router": self.cfg["router"],
@@ -94,6 +94,7 @@ class VideoAnalysisPipeline:
                 if cat == "occasion"
             ],
             cfg=self.cfg,
+            tag_categories=dict(zip(self.vision.tags, self.vision.categories, strict=True)),
         )
         t_router = time.perf_counter() - t3
 

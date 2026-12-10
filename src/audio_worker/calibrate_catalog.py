@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from src.common.artifacts import write_json_atomic
+from src.common.context_tags import SUPPORTING_EVENTS
 from src.common.db import TrackDB
 from src.common.semantics import SOMBER_TAGS
 
@@ -21,7 +22,7 @@ def compute_and_save_calibration(
     """Fit one global calibration to independent CLAP text queries over the entire catalog."""
     ids = {row["track_id"] for row in db.list_all_indexed()}
     calibration: dict[str, Any] = {
-        "version": 3,
+        "version": 4,
         "indexed_track_count": len(ids),
         "clap_center": 0.3,
         "clap_scale": 0.10,
@@ -44,11 +45,15 @@ def compute_and_save_calibration(
                 raise ValueError("CLAP index and text bank vector dimensions differ.")
             probes = probes / np.maximum(np.linalg.norm(probes, axis=1, keepdims=True), 1e-8)
             if tags:
-                indices = [tags.index(tag) for tag in SOMBER_TAGS if tag in tags]
-                if indices:
-                    blend = probes[indices].mean(axis=0)
-                    blend /= max(float(np.linalg.norm(blend)), 1e-8)
-                    probes = np.vstack((probes, blend))
+                scene_cues = [SOMBER_TAGS, *(
+                    (event, *sorted(support), "joyful") for event, support in SUPPORTING_EVENTS.items()
+                )]
+                for cues in scene_cues:
+                    indices = [tags.index(tag) for tag in cues if tag in tags]
+                    if len(indices) > 1:
+                        blend = probes[indices].mean(axis=0)
+                        blend /= max(float(np.linalg.norm(blend)), 1e-8)
+                        probes = np.vstack((probes, blend))
             audio /= np.maximum(np.linalg.norm(audio, axis=1, keepdims=True), 1e-8)
             scores = probes @ audio.T
             neighbors = min(calibration["hubness_probe_top_k"], len(names))

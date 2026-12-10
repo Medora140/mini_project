@@ -25,7 +25,7 @@ class BGMRecommender:
             self.reranker = LateFusionReranker(self.cfg)
             count = self.vstore.client.count(collection_name=self.vstore.collection_name).count
             if count and (
-                self.reranker.cal.get("version") != 3
+                self.reranker.cal.get("version") != 4
                 or self.reranker.cal.get("indexed_track_count") != count
                 or set(self.reranker.cal.get("track_hubness", {})) != self.vstore.list_all_ids()
             ):
@@ -76,6 +76,8 @@ class BGMRecommender:
             tag_scores=sp.get("retrieval_tags", sp["tag_scores_tivm"]),
             target_bpm=float(sp["target_bpm"]),
             occasion_lock=sp.get("occasion_lock"),
+            valence=float(sp["valence"]),
+            arousal=float(sp["arousal"]),
         )
         single_top_k = self.reranker.rerank(
             candidates=s_search["candidates"],
@@ -101,6 +103,8 @@ class BGMRecommender:
                 tag_scores=ch.get("retrieval_tags", ch["tag_scores_mean"]),
                 target_bpm=float(ch["target_bpm"]),
                 occasion_lock=ch.get("occasion_lock"),
+                valence=float(ch["valence"]),
+                arousal=float(ch["arousal"]),
             )
             span = float(ch["end_sec"]) - float(ch["start_sec"])
             intervals = analysis.get("speech", {}).get("speech_intervals")
@@ -136,6 +140,8 @@ class BGMRecommender:
                     "has_suspense_hold": ch.get("has_suspense_hold", False),
                     "retrieval_tier": c_search["tier_used"],
                     "eligible_candidate_count": c_search.get("candidate_count", 0),
+                    "scoped_out_count": c_search["scoped_out_count"],
+                    "visual_cues": ch.get("visual_cues", []),
                     "occasion_context": ch.get("occasion_context"),
                     "speech_ratio": round(chapter_speech, 4),
                     "query_tags": c_search["sparse_top_tags"],
@@ -156,6 +162,8 @@ class BGMRecommender:
             },
             "single_song_retrieval_tier": s_search["tier_used"],
             "single_song_eligible_candidate_count": s_search.get("candidate_count", 0),
+            "single_song_scoped_out_count": s_search["scoped_out_count"],
+            "single_song_visual_cues": sp.get("visual_cues", []),
             "single_song_occasion_context": sp.get("occasion_context"),
             "single_song_query_tags": s_search["sparse_top_tags"],
             "single_song_top_k": single_top_k,

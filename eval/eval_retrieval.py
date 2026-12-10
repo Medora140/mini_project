@@ -90,7 +90,9 @@ def evaluate_catalog_retrieval(
                 rr_list.append(0.0)
 
             # Compare Raw Cosine Top-5 ILD vs MMR (diversity=0.35) Top-5 ILD
-            q_vec, _ = rec.searcher.build_sparse_query_vector(sp["tag_scores_tivm"])
+            q_vec, _ = rec.searcher.build_sparse_query_vector(
+                sp.get("retrieval_tags", sp["tag_scores_tivm"]), occasion_lock=sp.get("occasion_lock"),
+            )
             pts = rec.searcher._run_qdrant_query(q_vec, None, limit=50)
             if len(pts) >= 5:
                 vecs = np.array([p.vector for p in pts], dtype=np.float32)

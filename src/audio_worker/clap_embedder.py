@@ -124,6 +124,7 @@ class ClapAudioEmbedder:
             "vector": track_vec.tolist(),
             "top_tags": top_tags,
             "tag_scores": tag_scores,
+            "raw_tag_scores": dict(zip(self.tags, (round(float(s), 5) for s in sims), strict=True)),
             "occasion": detected_occasion,
             "clap_vocal_ratio": round(clap_vocal_ratio, 4),
             "somber_margin": round(somber_margin, 5),

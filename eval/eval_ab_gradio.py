@@ -36,8 +36,12 @@ def build_gradio_app() -> gr.Blocks:
 
         # System 2: Mood-Only Baseline (pure raw CLAP similarity, no ducking, no suspense, single track)
         sp = analysis["single_song_profile"]
-        q_vec, _ = ctrl.recommender.searcher.build_sparse_query_vector(sp["tag_scores_tivm"])
-        raw_pts = ctrl.recommender.searcher._run_qdrant_query(q_vec, None, limit=5)
+        searcher = ctrl.recommender.searcher
+        context = sp.get("occasion_lock")
+        q_vec, _ = searcher.build_sparse_query_vector(
+            sp.get("retrieval_tags", sp["tag_scores_tivm"]), occasion_lock=context,
+        )
+        raw_pts = searcher._run_qdrant_query(q_vec, searcher._context_filter(context), limit=5)
         base_tid = str(raw_pts[0].id) if raw_pts else single_tid
         base_path = AB_OUT_DIR / f"{vid_id}_baseline.mp4"
         base_plan = build_mastering_plan(

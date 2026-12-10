@@ -139,6 +139,7 @@ class LateFusionReranker:
 
             w_arc = float(w["arc_sim"]) if use_arc_sim else 0.0
             bpm_weight = float(w["bpm_penalty"]) * (0.5 if occasion_lock == FUNERAL else 1.0)
+            style_penalty = float(cand.get("style_penalty", 0.0))
             final_score = (
                 float(w["clap_sim"]) * cal_clap
                 + float(w["tag_jaccard"]) * tag_jac
@@ -149,6 +150,7 @@ class LateFusionReranker:
                 + occ_bonus
                 + somber_fit
                 - mood_contradiction
+                - style_penalty
             )
 
             scored.append(
@@ -171,6 +173,7 @@ class LateFusionReranker:
                         "somber_margin": round(somber_margin, 5),
                         "somber_fit": round(somber_fit, 5),
                         "mood_contradiction": round(mood_contradiction, 5),
+                        "style_penalty": round(style_penalty, 5),
                         "tag_jaccard": round(tag_jac, 4),
                         "arc_sim": round(arc_sim, 4),
                         "bpm_penalty": round(bpm_pen, 4),
