@@ -1,7 +1,7 @@
 # Embedded Local Qdrant + Reconciler
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointIdsList, PointStruct, VectorParams
@@ -33,6 +33,11 @@ class LocalVectorStore:
                     distance=Distance.COSINE,
                 ),
             )
+        else:
+            params = self.client.get_collection(self.collection_name).config.params.vectors
+            if not isinstance(params, VectorParams) or params.size != self.vector_size or params.distance != Distance.COSINE:
+                self.close()
+                raise ValueError("Qdrant collection width or metric is incompatible. Rebuild the catalog.")
 
     def close(self) -> None:
         self.client.close()
@@ -51,8 +56,7 @@ class LocalVectorStore:
             points=[PointStruct(id=track_id, vector=vector, payload=payload)],
         )
 
-    def list_all_ids(self) -> set[str]:
-        ids: set[str] = set()
+    def iter_points(self, *, with_vectors: bool = False) -> Iterator[Any]:
         offset = None
         while True:
             points, offset = self.client.scroll(
@@ -60,13 +64,14 @@ class LocalVectorStore:
                 limit=256,
                 offset=offset,
                 with_payload=False,
-                with_vectors=False,
+                with_vectors=with_vectors,
             )
-            for pt in points:
-                ids.add(str(pt.id))
+            yield from points
             if offset is None:
-                break
-        return ids
+                return
+
+    def list_all_ids(self) -> set[str]:
+        return {str(point.id) for point in self.iter_points()}
 
     def delete_ids(self, ids: list[str]) -> None:
         if not ids:

@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS tracks (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS catalog_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tracks_status ON tracks(indexed_status);
 CREATE INDEX IF NOT EXISTS idx_tracks_sha256 ON tracks(sha256);
 """
@@ -174,6 +179,27 @@ class TrackDB:
                 statuses,
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def write(self, statement: str, parameters: tuple[Any, ...]) -> None:
+        with self._lock, self.conn:
+            self.conn.execute(statement, parameters)
+
+    def require_catalog_signature(self, signature: str) -> None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT value FROM catalog_metadata WHERE key = 'analysis_signature'"
+            ).fetchone()
+            if row is not None and row["value"] == signature:
+                return
+            if self.conn.execute(
+                "SELECT 1 FROM tracks WHERE indexed_status = 'INDEXED' LIMIT 1"
+            ).fetchone():
+                raise ValueError("Catalog analysis settings changed. Start with fresh catalog stores.")
+            self.conn.execute(
+                "INSERT OR REPLACE INTO catalog_metadata VALUES ('analysis_signature', ?)",
+                (signature,),
+            )
+            self.conn.commit()
 
     def list_all_indexed(self) -> list[dict[str, Any]]:
         return self.list_by_status(("INDEXED",))

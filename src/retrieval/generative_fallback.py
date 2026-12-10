@@ -48,6 +48,9 @@ class LazyMusicGenFallback:
         self.dtype = torch.float16 if (use_fp16 and self.device == "cuda") else torch.float32
         self._executor = ThreadPoolExecutor(max_workers=1)
 
+    def close(self) -> None:
+        self._executor.shutdown(cancel_futures=True)
+
     def _load_and_run_model(
         self, prompt: str, duration_sec: float
     ) -> tuple[np.ndarray, int]:
@@ -89,12 +92,13 @@ class LazyMusicGenFallback:
         out_path = Path(output_wav_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
-        if progress_cb:
-            progress_cb("Offloading vision models to CPU RAM...", 0.10)
-        if vision_manager is not None:
-            vision_manager.offload_to_cpu()
-
+        moved_vision = False
         try:
+            if progress_cb:
+                progress_cb("Offloading vision models to CPU RAM...", 0.10)
+            if vision_manager is not None:
+                moved_vision = True
+                vision_manager.offload_to_cpu()
             if progress_cb:
                 progress_cb(f"Loading {self.model_id} and synthesizing audio...", 0.35)
             wav, sr = self._load_and_run_model(prompt, duration_sec=duration_sec)
@@ -103,7 +107,7 @@ class LazyMusicGenFallback:
                 progress_cb("Writing generated WAV file...", 0.85)
             sf.write(str(out_path), wav, sr)
             actual_dur = round(len(wav) / float(sr), 3)
-            return {
+            result = {
                 "filepath": str(out_path.resolve()),
                 "prompt": prompt,
                 "sample_rate": sr,
@@ -113,12 +117,11 @@ class LazyMusicGenFallback:
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            if vision_manager is not None:
-                if progress_cb:
-                    progress_cb("Restoring vision models to GPU VRAM...", 0.95)
+            if moved_vision:
                 vision_manager.restore_to_gpu()
-            if progress_cb:
-                progress_cb("Done", 1.0)
+        if progress_cb:
+            progress_cb("Done", 1.0)
+        return result
 
     def generate_custom_track_async(
         self,

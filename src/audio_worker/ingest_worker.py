@@ -1,13 +1,18 @@
 # Transactional Event-Driven Worker
 
+import hashlib
+import json
+import os
+import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
 import librosa
 from tqdm import tqdm
 
-from src.audio_worker.build_tag_bank import build_tag_bank
+from src.audio_worker.build_tag_bank import build_tag_bank, tag_bank_signature
 from src.audio_worker.calibrate_catalog import compute_and_save_calibration
 from src.audio_worker.clap_embedder import ClapAudioEmbedder
 from src.audio_worker.structure_analyzer import analyze_track_structure
@@ -24,11 +29,14 @@ def _infer_occasion_from_path(
     filepath: Path, title: str, known_occasions: set[str]
 ) -> str | None:
     """Checks folder names and track title tokens for curated occasion tags."""
-    parts = {p.lower().replace("-", "_").replace(" ", "_") for p in filepath.parts}
-    title_tokens = set(title.lower().replace("-", "_").replace(" ", "_").split("_"))
-    for occ in known_occasions:
-        if occ in parts or occ in title_tokens:
-            return occ
+    def normalize(text: str) -> str:
+        return "_".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+    for part in (title, *reversed(filepath.parent.parts)):
+        normalized = "_" + normalize(part) + "_"
+        for occasion in sorted(known_occasions, key=lambda tag: (-len(tag), tag)):
+            if f"_{occasion}_" in normalized:
+                return occasion
     return None
 
 
@@ -46,14 +54,27 @@ def ingest_single_file(
     tid = track_id_from_sha256(sha)
     existing = db.get_by_sha256(sha)
     if existing and existing["indexed_status"] == "INDEXED":
-        return "SKIPPED"
+        stored = Path(existing["filepath"])
+        if stored.is_file() and compute_sha256(stored) == sha:
+            return "SKIPPED"
+        vstore.delete_ids([tid])
 
     # Copy into managed catalog folder if coming from inbox
     catalog_dir = Path(cfg["resolved_paths"]["catalog_audio"])
     catalog_dir.mkdir(parents=True, exist_ok=True)
     managed_path = catalog_dir / f"{tid}{filepath.suffix.lower()}"
-    if filepath.resolve() != managed_path.resolve() and not managed_path.exists():
-        shutil.copy2(filepath, managed_path)
+    if filepath.resolve() != managed_path.resolve() and (
+        not managed_path.exists() or compute_sha256(managed_path) != sha
+    ):
+        with tempfile.NamedTemporaryFile(dir=catalog_dir, suffix=".tmp", delete=False) as temp:
+            staged = Path(temp.name)
+        try:
+            shutil.copy2(filepath, staged)
+            if compute_sha256(staged) != sha:
+                raise ValueError(f"Source changed during ingest: {filepath.name}")
+            os.replace(staged, managed_path)
+        finally:
+            staged.unlink(missing_ok=True)
 
     # Preserve human-readable title when retrying from catalog_audio/<uuid>
     is_catalog_retry = filepath.resolve() == managed_path.resolve()
@@ -69,6 +90,8 @@ def ingest_single_file(
     try:
         sr = int(cfg["audio_worker"]["sample_rate"])
         y_mono, _ = librosa.load(str(managed_path), sr=sr, mono=True)
+        if not len(y_mono):
+            raise ValueError("Track contains no decoded audio samples.")
 
         # Step 2: Acoustic, loudness, arc & dual boundaries
         struct = analyze_track_structure(
@@ -117,6 +140,7 @@ def ingest_single_file(
             "energy_arc": metadata["energy_arc"],
             "top_tags": metadata["top_tags"],
             "occasion": metadata["occasion"],
+            "somber_margin": float(clap_res.get("somber_margin", 0.0)),
         }
 
         if before_qdrant_hook is not None:
@@ -146,6 +170,7 @@ def run_batch_ingest(
         ),
         device=cfg["hardware"]["device"],
         use_fp16=(cfg["hardware"]["dtype"] == "float16"),
+        cfg=cfg,
     )
     known_occasions = {
         t for t, c in zip(embedder.tags, embedder.categories) if c == "occasion"
@@ -161,17 +186,31 @@ def run_batch_ingest(
             vector_size=cfg["qdrant"]["vector_size"],
         ) as vstore,
     ):
+        analysis_config = {
+            "version": 2,
+            "bank": tag_bank_signature(cfg),
+            "acoustic": cfg["audio_worker"],
+            "use_demucs": use_demucs,
+            "dtype": str(embedder.dtype),
+        }
+        signature = hashlib.sha256(json.dumps(analysis_config, sort_keys=True).encode()).hexdigest()
+        db.require_catalog_signature(signature)
         # Reconcile any prior crashes before scanning inbox
         rec = vstore.reconcile_with_db(db)
         if rec["deleted_qdrant_orphans"] or rec["requeued_missing_in_qdrant"]:
             print(f"[Reconcile] {rec}")
 
         inbox_dir = Path(cfg["resolved_paths"]["music_inbox"])
-        inbox_files = [
-            p
-            for p in inbox_dir.rglob("*")
-            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS
-        ]
+        if not inbox_dir.is_dir():
+            raise FileNotFoundError(f"Music inbox does not exist: {inbox_dir}")
+        inbox_files = sorted(
+            (p for p in inbox_dir.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS),
+            key=lambda p: (
+                _infer_occasion_from_path(p, p.stem, known_occasions) is None,
+                bool(re.search(r" \(\d+\)$", p.stem)),
+                str(p).casefold(),
+            ),
+        )
         retry_files = [
             Path(r["filepath"])
             for r in db.list_by_status(("PENDING", "FAILED"))
@@ -189,8 +228,12 @@ def run_batch_ingest(
                 counts["FAILED"] += 1
                 print(f"[FAILED] {fp.name}: {exc}")
 
-        cal = compute_and_save_calibration(db, cfg["resolved_paths"]["calibration_json"])
-        print(f"[Calibration] {cal}")
+        vstore.reconcile_with_db(db)
+        cal = compute_and_save_calibration(
+            db, cfg["resolved_paths"]["calibration_json"], vstore,
+            embedder.tag_embeddings.numpy(), embedder.tags,
+        )
+        print(f"[Calibration] Indexed {cal['indexed_track_count']} tracks")
 
     print(f"[Pipeline A Complete] {counts}")
     return counts

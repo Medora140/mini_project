@@ -192,6 +192,10 @@ def analyze_video_motion(
                     elif h_delta >= 0.45 and (ts_f - last_cut_ts) >= 0.75:
                         raw_cuts.append(round(ts_f, 3))
                         last_cut_ts = ts_f
+                    if is_blackout_drop or h_delta >= 0.45:
+                        # Discontinuous shots have no meaningful inter-frame velocity.
+                        f_t = intensity_t = 0.0
+                        prev_mag = np.zeros_like(mag)
 
                 timestamps_all.append(round(ts_f, 3))
                 flow_velocities.append(round(f_t, 5))
@@ -203,6 +207,8 @@ def analyze_video_motion(
                 prev_hist = hist
                 prev_luma = luma
 
+    if not timestamps_all:
+        raise ValueError("The video produced no motion frames.")
     ts_arr = np.array(timestamps_all, dtype=np.float64)
     flow_arr = np.array(flow_velocities, dtype=np.float64)
     int_arr = np.array(motion_intensities, dtype=np.float64)

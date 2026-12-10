@@ -4,10 +4,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
-import torch.nn.functional as F
 from qdrant_client.models import FieldCondition, Filter, MatchValue, Range
 
+from src.audio_worker.build_tag_bank import load_validated_tag_bank
+from src.common.semantics import FUNERAL, is_funeral_fit
 from src.common.vector_store import LocalVectorStore
 
 
@@ -36,21 +36,15 @@ def mmr_select(
     sim_matrix = norm_vecs @ norm_vecs.T  # (N, N)
 
     lam = float(np.clip(diversity, 0.0, 1.0))
-    selected: list[int] = [int(np.argmax(candidate_scores))]
-    remaining = set(range(n)) - set(selected)
-
-    while len(selected) < k and remaining:
-        best_idx = -1
-        best_mmr = -1e9
-        for idx in remaining:
-            redundancy = float(np.max(sim_matrix[idx, selected]))
-            score = (1.0 - lam) * float(candidate_scores[idx]) - lam * redundancy
-            if score > best_mmr:
-                best_mmr = score
-                best_idx = idx
+    selected = [int(np.argmax(candidate_scores))]
+    relevance = (1.0 - lam) * candidate_scores
+    redundancy = sim_matrix[:, selected[0]].copy()
+    while len(selected) < k:
+        scores = relevance - lam * redundancy
+        scores[selected] = -np.inf
+        best_idx = int(np.argmax(scores))
         selected.append(best_idx)
-        remaining.remove(best_idx)
-
+        np.maximum(redundancy, sim_matrix[:, best_idx], out=redundancy)
     return selected
 
 
@@ -60,17 +54,20 @@ class HybridTrackSearcher:
         vstore: LocalVectorStore,
         tag_bank_path: Path | str,
         cfg: dict[str, Any],
+        calibration: dict[str, Any],
     ):
         self.vstore = vstore
         self.cfg = cfg
         self.ret_cfg = cfg["retrieval"]
 
-        bank = torch.load(Path(tag_bank_path), map_location="cpu", weights_only=False)
+        bank = load_validated_tag_bank(tag_bank_path, cfg)
         self.tags: list[str] = bank["tags"]
         self.tag_to_idx: dict[str, int] = {t: i for i, t in enumerate(self.tags)}
-        self.tag_embeddings: np.ndarray = (
-            F.normalize(bank["embeddings"].float(), p=2, dim=-1).numpy()
-        )  # (150, 512)
+        values = bank["embeddings"].float().numpy()
+        self.tag_embeddings = values / np.linalg.norm(values, axis=1, keepdims=True)
+        self.track_hubness = calibration.get("track_hubness", {})
+        self.hubness_mean = float(calibration.get("hubness_mean", 0.0))
+        self.hubness_strength = float(calibration.get("hubness_strength", 0.0))
 
     def build_sparse_query_vector(
         self,
@@ -83,7 +80,10 @@ class HybridTrackSearcher:
         probability vector into CLAP audio space via `sparse_probs @ tag_bank.pt`.
         """
         k = int(top_k or self.ret_cfg["sparse_top_tags"])
-        valid = [(t, float(s)) for t, s in tag_scores.items() if t in self.tag_to_idx]
+        valid = [
+            (tag, float(score)) for tag, score in tag_scores.items()
+            if tag in self.tag_to_idx and np.isfinite(score)
+        ]
         if not valid:
             vec = np.mean(self.tag_embeddings, axis=0)
             vec /= np.linalg.norm(vec) + 1e-9
@@ -157,21 +157,51 @@ class HybridTrackSearcher:
         # Cap threshold to actual catalog size so small catalogs don't needlessly fail Tier 1
         total_points = self.vstore.client.count(collection_name=self.vstore.collection_name).count
         effective_min = min(min_hits, max(1, total_points))
+        limit = max(120, min(total_points, 512))
 
-        tier_used = 1
-        points = self._run_qdrant_query(
-            query_vec, self._build_filter(occasion_lock, target_bpm, t1_tol)
-        )
-
-        if len(points) < effective_min:
-            tier_used = 2
+        if occasion_lock == FUNERAL:
+            # Match solemn context before the tempo gate can exclude a suitable song.
+            tier_used = 4
+            points = [
+                point for point in self._run_qdrant_query(query_vec, None, limit=max(1, total_points))
+                if is_funeral_fit(point.payload or {})
+            ]
+        elif total_points <= 512:
+            # All candidates fit in one local response. Reuse the exact cosine scores
+            # through the cascade regardless of which tier is eventually selected.
+            all_points = self._run_qdrant_query(query_vec, None, limit=max(1, total_points))
+            tight, loose = [], []
+            for point in all_points:
+                payload = point.payload or {}
+                if occasion_lock and payload.get("occasion") != occasion_lock:
+                    continue
+                bpm = payload.get("bpm")
+                if not isinstance(bpm, (float, int)):
+                    continue
+                distance = abs(bpm - target_bpm)
+                if distance <= t1_tol:
+                    tight.append(point)
+                if distance <= t2_tol:
+                    loose.append(point)
+            if len(tight) >= effective_min:
+                tier_used, points = 1, tight
+            elif len(loose) >= effective_min:
+                tier_used, points = 2, loose
+            else:
+                tier_used, points = 3, all_points
+        else:
+            tier_used = 1
             points = self._run_qdrant_query(
-                query_vec, self._build_filter(occasion_lock, target_bpm, t2_tol)
+                query_vec, self._build_filter(occasion_lock, target_bpm, t1_tol), limit=limit
             )
-
-        if len(points) < effective_min:
-            tier_used = 3
-            points = self._run_qdrant_query(query_vec, None)
+            if len(points) < effective_min:
+                tier_used = 2
+                points = self._run_qdrant_query(
+                    query_vec, self._build_filter(occasion_lock, target_bpm, t2_tol), limit=limit
+                )
+            if len(points) < effective_min:
+                tier_used = 3
+                points = self._run_qdrant_query(query_vec, None, limit=limit)
 
         if not points:
             return {
@@ -180,8 +210,14 @@ class HybridTrackSearcher:
                 "candidates": [],
             }
 
+        def hubness_penalty(point: Any) -> float:
+            exposure = float(self.track_hubness.get(str(point.id), self.hubness_mean))
+            return self.hubness_strength * max(0.0, exposure - self.hubness_mean)
+
+        candidate_count = len(points)
+        points = sorted(points, key=lambda pt: (-float(pt.score) + hubness_penalty(pt), str(pt.id)))[:120]
         cand_vecs = np.array([pt.vector for pt in points], dtype=np.float32)
-        cand_scores = np.array([float(pt.score) for pt in points], dtype=np.float32)
+        cand_scores = np.array([float(pt.score) - hubness_penalty(pt) for pt in points], dtype=np.float32)
         mmr_indices = mmr_select(
             query_vec, cand_vecs, cand_scores, top_n=mmr_top_n, diversity=mmr_div
         )
@@ -193,7 +229,9 @@ class HybridTrackSearcher:
             candidates.append(
                 {
                     "track_id": str(pt.id),
-                    "clap_sim": round(float(pt.score), 5),
+                    "clap_sim": float(pt.score),
+                    "clap_corrected": float(cand_scores[idx]),
+                    "hubness_penalty": hubness_penalty(pt),
                     "payload": payload,
                 }
             )
@@ -202,4 +240,5 @@ class HybridTrackSearcher:
             "tier_used": tier_used,
             "sparse_top_tags": sparse_top_tags,
             "candidates": candidates,
+            "candidate_count": candidate_count,
         }

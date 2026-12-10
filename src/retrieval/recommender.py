@@ -21,19 +21,34 @@ class BGMRecommender:
             collection_name=self.cfg["qdrant"]["collection_name"],
             vector_size=self.cfg["qdrant"]["vector_size"],
         )
-        self.searcher = HybridTrackSearcher(
-            vstore=self.vstore,
-            tag_bank_path=self.cfg["resolved_paths"]["tag_bank_pt"],
-            cfg=self.cfg,
-        )
-        self.reranker = LateFusionReranker(self.cfg)
+        try:
+            self.reranker = LateFusionReranker(self.cfg)
+            count = self.vstore.client.count(collection_name=self.vstore.collection_name).count
+            if count and (
+                self.reranker.cal.get("version") != 3
+                or self.reranker.cal.get("indexed_track_count") != count
+                or set(self.reranker.cal.get("track_hubness", {})) != self.vstore.list_all_ids()
+            ):
+                raise ValueError("Catalog calibration is stale. Run offline audio ingestion.")
+            self.searcher = HybridTrackSearcher(
+                vstore=self.vstore,
+                tag_bank_path=self.cfg["resolved_paths"]["tag_bank_pt"],
+                cfg=self.cfg,
+                calibration=self.reranker.cal,
+            )
+        except Exception:
+            self.vstore.close()
+            raise
         self.musicgen = LazyMusicGenFallback(
             device=self.cfg["hardware"]["device"],
             use_fp16=(self.cfg["hardware"]["dtype"] == "float16"),
         )
 
     def close(self) -> None:
-        self.vstore.close()
+        try:
+            self.musicgen.close()
+        finally:
+            self.vstore.close()
 
     def __enter__(self) -> "BGMRecommender":
         return self
@@ -58,7 +73,7 @@ class BGMRecommender:
         # --- Mode 1: Single-Song Global Profile (TIVM + Energy-Arc) ---
         sp = analysis["single_song_profile"]
         s_search = self.searcher.search_candidates(
-            tag_scores=sp["tag_scores_tivm"],
+            tag_scores=sp.get("retrieval_tags", sp["tag_scores_tivm"]),
             target_bpm=float(sp["target_bpm"]),
             occasion_lock=sp.get("occasion_lock"),
         )
@@ -83,17 +98,26 @@ class BGMRecommender:
         chapters_out = []
         for ch in analysis["chapters"]:
             c_search = self.searcher.search_candidates(
-                tag_scores=ch["tag_scores_mean"],
+                tag_scores=ch.get("retrieval_tags", ch["tag_scores_mean"]),
                 target_bpm=float(ch["target_bpm"]),
                 occasion_lock=ch.get("occasion_lock"),
             )
+            span = float(ch["end_sec"]) - float(ch["start_sec"])
+            intervals = analysis.get("speech", {}).get("speech_intervals")
+            chapter_speech = speech_ratio
+            if intervals is not None and span > 0:
+                speech_sec = sum(
+                    max(0.0, min(float(ch["end_sec"]), end) - max(float(ch["start_sec"]), start))
+                    for start, end in intervals
+                )
+                chapter_speech = min(1.0, speech_sec / span)
             ch_top_k = self.reranker.rerank(
                 candidates=c_search["candidates"],
                 sparse_top_tags=c_search["sparse_top_tags"],
                 target_bpm=float(ch["target_bpm"]),
                 target_valence=float(ch["valence"]),
                 target_arousal=float(ch["arousal"]),
-                speech_ratio=speech_ratio,
+                speech_ratio=chapter_speech,
                 tier_used=c_search["tier_used"],
                 occasion_lock=ch.get("occasion_lock"),
                 valence_slider_offset=valence_slider_offset,
@@ -111,6 +135,9 @@ class BGMRecommender:
                     "target_bpm": ch["target_bpm"],
                     "has_suspense_hold": ch.get("has_suspense_hold", False),
                     "retrieval_tier": c_search["tier_used"],
+                    "eligible_candidate_count": c_search.get("candidate_count", 0),
+                    "occasion_context": ch.get("occasion_context"),
+                    "speech_ratio": round(chapter_speech, 4),
                     "query_tags": c_search["sparse_top_tags"],
                     "top_k_tracks": ch_top_k,
                 }
@@ -128,6 +155,8 @@ class BGMRecommender:
                 "arousal": arousal_slider_offset,
             },
             "single_song_retrieval_tier": s_search["tier_used"],
+            "single_song_eligible_candidate_count": s_search.get("candidate_count", 0),
+            "single_song_occasion_context": sp.get("occasion_context"),
             "single_song_query_tags": s_search["sparse_top_tags"],
             "single_song_top_k": single_top_k,
             "chapters": chapters_out,
@@ -165,7 +194,7 @@ if __name__ == "__main__":
                 target_bpm=float(analysis["single_song_profile"]["target_bpm"]),
                 prefer_instrumental=(payload["speech_ratio"] > 0.2),
             )
-            out_wav = Path("data/cache") / f"{payload['video_id']}_custom.wav"
+            out_wav = Path(rec.cfg["resolved_paths"]["cache_dir"]) / f"{payload['video_id']}_custom.wav"
             gen = rec.musicgen.generate_custom_track(
                 prompt=prompt,
                 output_wav_path=out_wav,

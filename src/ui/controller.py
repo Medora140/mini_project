@@ -3,6 +3,8 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import RLock
+from uuid import uuid4
 from typing import Any, Callable
 
 import librosa
@@ -25,6 +27,7 @@ class EngineController:
         self.cfg = load_config(config_path)
         self.config_path = config_path
         self.video_pipeline: VideoAnalysisPipeline | None = None
+        self._vision_lock = RLock()
         self.recommender = BGMRecommender(config_path)
         self.db = TrackDB(self.cfg["resolved_paths"]["sqlite_db"])
 
@@ -45,8 +48,9 @@ class EngineController:
         top_k: int = 10,
         use_cache: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        pipe = self._ensure_vision_loaded()
-        analysis = pipe.analyze_video(video_path, use_cache=use_cache)
+        with self._vision_lock:
+            pipe = self._ensure_vision_loaded()
+            analysis = pipe.analyze_video(video_path, use_cache=use_cache)
         recommendations = self.recommender.recommend_from_analysis(
             analysis,
             valence_slider_offset=valence_offset,
@@ -83,7 +87,7 @@ class EngineController:
         now = datetime.now(timezone.utc).isoformat()
 
         # Stored with indexed_status='CUSTOM' so Qdrant reconciler ignores it while mastering resolves it cleanly
-        self.db.conn.execute(
+        self.db.write(
             """
             INSERT INTO tracks (
                 track_id, sha256, filepath, title, duration_sec, bpm, camelot_key,
@@ -122,7 +126,6 @@ class EngineController:
                 now,
             ),
         )
-        self.db.conn.commit()
         return {
             "rank": 0,
             "track_id": tid,
@@ -155,19 +158,24 @@ class EngineController:
         )
         out_dir = Path(self.cfg["resolved_paths"]["cache_dir"]) / "generated"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_wav = out_dir / f"{analysis['video_id']}_custom_{int(duration_sec)}s.wav"
+        out_wav = out_dir / f"{analysis['video_id']}_custom_{uuid4().hex}.wav"
 
-        vision_mgr = self.video_pipeline.vision if self.video_pipeline is not None else None
-        self.recommender.musicgen.generate_custom_track(
-            prompt=prompt,
-            output_wav_path=out_wav,
-            duration_sec=duration_sec,
-            vision_manager=vision_mgr,
-            progress_cb=progress_cb,
-        )
-        return self._register_custom_wav(
-            out_wav, title=f"[AI Custom] {analysis['video_id']}", prompt=prompt
-        )
+        with self._vision_lock:
+            vision_mgr = self.video_pipeline.loaded_vision if self.video_pipeline is not None else None
+            try:
+                self.recommender.musicgen.generate_custom_track(
+                    prompt=prompt,
+                    output_wav_path=out_wav,
+                    duration_sec=duration_sec,
+                    vision_manager=vision_mgr,
+                    progress_cb=progress_cb,
+                )
+                return self._register_custom_wav(
+                    out_wav, title=f"[AI Custom] {analysis['video_id']}", prompt=prompt
+                )
+            except Exception:
+                out_wav.unlink(missing_ok=True)
+                raise
 
     def export_mastered_video(
         self,
@@ -193,7 +201,7 @@ class EngineController:
                     "track_id": selected_single_track_id,
                 }
             ]
-        else:
+        elif mode == "multi_song":
             selections = []
             for ch in analysis["chapters"]:
                 cid = int(ch["chapter_id"])
@@ -208,6 +216,9 @@ class EngineController:
                         "track_id": tid,
                     }
                 )
+
+        else:
+            raise ValueError(f"Unknown soundtrack mode: {mode}")
 
         plan = build_mastering_plan(
             video_duration_sec=float(meta["duration_sec"]),

@@ -4,6 +4,8 @@ from typing import Any
 
 import numpy as np
 
+from src.common.semantics import FUNERAL, apply_funeral_context, funeral_context
+
 SUSPENSE_ACTION_TAGS = {
     "tense",
     "suspenseful",
@@ -204,6 +206,9 @@ def build_narrative_plan(
     min_dwell_sec = float(rt_cfg["min_chapter_dwell_sec"])
     occ_margin = float(rt_cfg["occasion_margin_threshold"])
 
+    if not enriched_windows:
+        raise ValueError("Video contains no usable analysis windows.")
+
     # Step 1: Post-feature SUSPENSE_HOLD guard
     windows, suspense_events = detect_suspense_holds(
         enriched_windows,
@@ -296,6 +301,26 @@ def build_narrative_plan(
         "top_tags": dict(sorted(global_tag_scores.items(), key=lambda x: x[1], reverse=True)[:10]),
         "tag_scores_tivm": global_tag_scores,
     }
+
+    local_contexts = [
+        funeral_context(group, occasion_tags) if chapter["occasion_lock"] in (None, FUNERAL) else None
+        for chapter, group in zip(chapters, chapter_groups, strict=True)
+    ]
+    global_funeral = funeral_context(windows, occasion_tags)
+    if global_funeral is None and all(ch["occasion_lock"] in (None, FUNERAL) for ch in chapters):
+        # A clearly identified majority chapter can supply context to a weaker tail.
+        for chapter, context in zip(chapters, local_contexts, strict=True):
+            share = float(chapter["duration_sec"]) / max(duration_sec, 1e-6)
+            if context is not None and share >= 0.55:
+                global_funeral = {**context, "dominant_chapter_share": round(share, 4)}
+                break
+    if global_funeral and global_occ in (None, FUNERAL):
+        apply_funeral_context(single_song_profile, global_funeral)
+
+    for chapter, local_funeral in zip(chapters, local_contexts, strict=True):
+        context = local_funeral or single_song_profile.get("occasion_context")
+        if context and chapter["occasion_lock"] in (None, FUNERAL):
+            apply_funeral_context(chapter, context)
 
     recommended_mode = "multi_song" if len(chapters) > 1 else "single_song"
 

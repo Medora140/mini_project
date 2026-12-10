@@ -1,6 +1,7 @@
 # Extracts 16 kHz mono audio directly from FFmpeg stdout (zero temp files), runs Silero VAD on CPU, and applies 1.2s morphological closing to prevent choppy volume pumping during short breathing pauses
 
 import subprocess
+from threading import Lock
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
 
 _CACHED_VAD_MODEL = None
+_VAD_LOCK = Lock()
 
 
 def _get_vad_model():
@@ -58,6 +60,10 @@ def _extract_audio_16k_mono(video_path: Path | str, sr: int = 16000) -> np.ndarr
         "-i",
         str(video_path),
         "-vn",
+        "-map",
+        "0:a:0",
+        "-af",
+        "aresample=async=1:first_pts=0",
         "-ac",
         "1",
         "-ar",
@@ -67,7 +73,10 @@ def _extract_audio_16k_mono(video_path: Path | str, sr: int = 16000) -> np.ndarr
         "pipe:1",
     ]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-    if proc.returncode != 0 or not proc.stdout:
+    if proc.returncode != 0:
+        detail = proc.stderr.decode(errors="replace").strip()
+        raise ValueError(f"Could not decode audio for speech detection: {detail}")
+    if not proc.stdout:
         return np.array([], dtype=np.float32)
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()
 
@@ -101,15 +110,15 @@ def analyze_speech(
             "raw_segment_count": 0,
         }
 
-    model = _get_vad_model()
-    wav_tensor = torch.from_numpy(wav_np)
-    raw_ts = get_speech_timestamps(
-        wav_tensor,
-        model,
-        sampling_rate=sr,
-        threshold=vad_threshold,
-        return_seconds=True,
-    )
+    with _VAD_LOCK:
+        raw_ts = get_speech_timestamps(
+            torch.from_numpy(wav_np),
+            _get_vad_model(),
+            sampling_rate=sr,
+            threshold=vad_threshold,
+            return_seconds=True,
+            time_resolution=3,
+        )
 
     raw_intervals = [(float(seg["start"]), float(seg["end"])) for seg in raw_ts]
     merged = morphological_close_intervals(

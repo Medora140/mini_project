@@ -1,3 +1,6 @@
+import hashlib
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +10,7 @@ import yaml
 from transformers import ClapModel, ClapProcessor
 
 from src.common.config import load_config
+from src.common.semantics import AUDIO_PROMPT_OVERRIDES
 
 
 def unwrap_clap_tensor(output: Any) -> torch.Tensor:
@@ -32,12 +36,40 @@ def load_canonical_tags(tags_yaml_path: Path | str) -> tuple[list[str], list[str
         for tag in tag_list:
             tags.append(tag)
             categories.append(category)
-            prompts.append(tmpl.format(label=tag.replace("_", " ")))
+            prompts.append(AUDIO_PROMPT_OVERRIDES.get(tag, tmpl.format(label=tag.replace("_", " "))))
 
     if len(tags) != len(set(tags)):
         raise ValueError("Duplicate tags detected in canonical_tags.yaml")
 
     return tags, categories, prompts
+
+
+def tag_bank_signature(cfg: dict[str, Any]) -> str:
+    path = cfg["resolved_paths"]["canonical_tags_yaml"]
+    vocabulary = load_canonical_tags(path)
+    identity = (cfg["audio_worker"]["clap_model_id"], vocabulary)
+    return hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
+
+
+def load_validated_tag_bank(path: Path | str, cfg: dict[str, Any]) -> dict[str, Any]:
+    try:
+        bank = torch.load(Path(path), map_location="cpu", weights_only=True)
+    except FileNotFoundError as exc:
+        raise ValueError("Missing CLAP tag bank. Run offline audio ingestion first.") from exc
+    if not isinstance(bank, dict) or bank.get("signature") != tag_bank_signature(cfg):
+        raise ValueError("CLAP tag bank is stale. Rebuild the catalog with matching model and vocabulary.")
+    tags, categories, _ = load_canonical_tags(cfg["resolved_paths"]["canonical_tags_yaml"])
+    embeddings = bank.get("embeddings")
+    if (
+        bank.get("tags") != tags
+        or bank.get("categories") != categories
+        or not isinstance(embeddings, torch.Tensor)
+        or tuple(embeddings.shape) != (len(tags), int(cfg["qdrant"]["vector_size"]))
+        or not torch.isfinite(embeddings).all()
+        or torch.any(torch.linalg.vector_norm(embeddings.float(), dim=1) <= 0)
+    ):
+        raise ValueError("CLAP tag bank contains invalid labels or vectors.")
+    return bank
 
 
 def build_tag_bank(config_path: Path | str | None = None) -> Path:
@@ -66,16 +98,23 @@ def build_tag_bank(config_path: Path | str | None = None) -> Path:
 
     embed_matrix = torch.cat(embeddings, dim=0)  # (150, 512)
     out_pt.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {
-            "model_id": model_id,
-            "tags": tags,
-            "categories": categories,
-            "prompts": prompts,
-            "embeddings": embed_matrix,
-        },
-        out_pt,
-    )
+    with tempfile.NamedTemporaryFile(dir=out_pt.parent, suffix=".pt", delete=False) as temp:
+        staged = Path(temp.name)
+    try:
+        torch.save(
+            {
+                "model_id": model_id,
+                "signature": tag_bank_signature(cfg),
+                "tags": tags,
+                "categories": categories,
+                "prompts": prompts,
+                "embeddings": embed_matrix,
+            },
+            staged,
+        )
+        os.replace(staged, out_pt)
+    finally:
+        staged.unlink(missing_ok=True)
     print(f"[TagBank] Saved {tuple(embed_matrix.shape)} tensor to {out_pt}")
     return out_pt
 

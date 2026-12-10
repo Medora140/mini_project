@@ -480,11 +480,17 @@ def build_gradio_studio(
                 )
                 progress(1.0, desc="Analysis complete")
 
+                has_tracks = bool(
+                    chapter_map and len(chapter_map) == len(recs.get("chapters", []))
+                    if rec_mode == MODE_MULTI_LABEL else single_tid
+                )
                 status_msg = (
                     f"Analysis complete ({len(recs.get('chapters', []))} chapter(s), "
                     f"retrieval {recs.get('retrieval_latency_ms', 0.0):.1f} ms). "
                     f"Defaulted to {rec_mode}."
                 )
+                if not has_tracks:
+                    status_msg = "No matching catalog soundtrack for this mode. Select another mode or generate a track."
                 return (
                     analysis,
                     recs,
@@ -493,7 +499,7 @@ def build_gradio_studio(
                     active_ch,
                     rec_mode,
                     render_summary_html(analysis, recs),
-                    render_status_html(status_msg, "success"),
+                    render_status_html(status_msg, "success" if has_tracks else "warn"),
                     view_out[2],
                     view_out[3],
                     view_out[4],
@@ -577,12 +583,12 @@ def build_gradio_studio(
                     top_k=TOP_K_RECOMMENDATIONS,
                 )
                 new_single = (
-                    str(recs["single_song_top_k"][0]["track_id"])
-                    if recs.get("single_song_top_k")
-                    else single_tid
+                    _default_track_id(recs.get("single_song_top_k", []), single_tid)
                 )
                 new_ch_map = {
-                    int(ch["chapter_id"]): str(ch["top_k_tracks"][0]["track_id"])
+                    int(ch["chapter_id"]): _default_track_id(
+                        ch["top_k_tracks"], chapter_map.get(int(ch["chapter_id"]))
+                    )
                     for ch in recs.get("chapters", [])
                     if ch.get("top_k_tracks")
                 }
@@ -917,6 +923,7 @@ def build_gradio_studio(
                 btn_generate_custom,
             ],
             concurrency_limit=1,
+            concurrency_id="engine",
         )
 
         radio_mode.input(
@@ -962,13 +969,18 @@ def build_gradio_studio(
             audio_preview,
             status_banner,
         ]
-        sl_valence.release(on_mood_rerank, inputs=rerank_inputs, outputs=rerank_outputs)
-        sl_arousal.release(on_mood_rerank, inputs=rerank_inputs, outputs=rerank_outputs)
+        sl_valence.release(
+            on_mood_rerank, inputs=rerank_inputs, outputs=rerank_outputs, concurrency_id="engine",
+        )
+        sl_arousal.release(
+            on_mood_rerank, inputs=rerank_inputs, outputs=rerank_outputs, concurrency_id="engine",
+        )
 
         btn_reset_mood.click(
             on_reset_mood,
             inputs=[st_analysis, radio_mode, st_single_tid, st_chapter_map, st_active_chapter],
             outputs=[sl_valence, sl_arousal, *rerank_outputs],
+            concurrency_id="engine",
         )
 
         dd_chapter.input(
@@ -1046,6 +1058,7 @@ def build_gradio_studio(
                 musicgen_status_html,
             ],
             concurrency_limit=1,
+            concurrency_id="engine",
         )
 
         btn_export.click(
@@ -1060,6 +1073,7 @@ def build_gradio_studio(
             ],
             outputs=[export_status_html, video_output, file_download],
             concurrency_limit=1,
+            concurrency_id="engine",
         )
 
         # Expose handlers for unit testing without changing UI behavior

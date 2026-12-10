@@ -13,7 +13,6 @@ from src.ui.controller import EngineController
 
 RESULTS_LOG = Path("eval/ab_results.jsonl")
 AB_OUT_DIR = Path("data/cache/ab_exports")
-AB_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def build_gradio_app() -> gr.Blocks:
@@ -31,7 +30,9 @@ def build_gradio_app() -> gr.Blocks:
         mode = recs["recommended_mode"]
         single_tid = recs["single_song_top_k"][0]["track_id"]
         ch_map = {int(c["chapter_id"]): c["top_k_tracks"][0]["track_id"] for c in recs["chapters"]}
-        ctrl.export_mastered_video(vid_path, analysis, mode, single_tid, ch_map, v5_path)
+        ctrl.export_mastered_video(
+            vid_path, analysis, mode, single_tid, ch_map, v5_path, replace_original_audio=False
+        )
 
         # System 2: Mood-Only Baseline (pure raw CLAP similarity, no ducking, no suspense, single track)
         sp = analysis["single_song_profile"]
@@ -50,6 +51,7 @@ def build_gradio_app() -> gr.Blocks:
             ],
             db=ctrl.db,
             cfg=ctrl.cfg,
+            replace_original_audio=False,
         )
         render_mastered_video(vid_path, base_plan, base_path, ctrl.cfg)
 

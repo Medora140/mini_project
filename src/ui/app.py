@@ -589,6 +589,10 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "Error", err)
 
     def closeEvent(self, event) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self.lbl_status.setText("Wait for the active operation to finish before closing.")
+            event.ignore()
+            return
         self._on_stop_preview()
         self.controller.close()
         super().closeEvent(event)

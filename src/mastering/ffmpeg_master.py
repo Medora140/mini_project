@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import time
@@ -46,6 +47,8 @@ def _apply_ffmpeg_atempo(
 
 def _load_stereo_48k(filepath: str, sr: int = 48000) -> np.ndarray:
     y, _ = librosa.load(filepath, sr=sr, mono=False)
+    if not y.size or not np.isfinite(y).all():
+        raise ValueError(f"Track has no usable audio: {Path(filepath).name}")
     if y.ndim == 1:
         y = np.stack([y, y], axis=0)
     elif y.shape[0] > 2:
@@ -135,10 +138,22 @@ def _render_single_segment(
         if body.shape[0] < int(0.25 * sr):
             body = stereo[head_s:n_total]
 
-        seam_xf = int(round(0.03 * sr))  # 30ms click-free loop seam
-        clip = head
-        while clip.shape[0] < target_samples + seam_xf:
-            clip = _crossfade_splice(clip, body, seam_xf)
+        seam_xf = min(int(round(0.03 * sr)), len(head) // 2, len(body) // 2)
+        clip = np.empty((target_samples, 2), dtype=np.float32)
+        filled = min(len(head), target_samples)
+        clip[:filled] = head[:filled]
+        if filled < target_samples and seam_xf <= 1:
+            copies = (target_samples - filled + len(body) - 1) // len(body)
+            clip[filled:] = np.tile(body, (copies, 1))[:target_samples - filled]
+        elif filled < target_samples:
+            phase = np.linspace(0, 0.5 * np.pi, seam_xf, dtype=np.float32)[:, None]
+            fade_out, fade_in = np.cos(phase), np.sin(phase)
+            while filled < target_samples:
+                clip[filled - seam_xf:filled] *= fade_out
+                clip[filled - seam_xf:filled] += body[:seam_xf] * fade_in
+                count = min(len(body) - seam_xf, target_samples - filled)
+                clip[filled:filled + count] = body[seam_xf:seam_xf + count]
+                filled += count
 
     # Fit exact target sample count
     if clip.shape[0] > target_samples:
@@ -326,7 +341,13 @@ def render_mastered_video(
             release_ms=float(m_cfg["duck_release_ms"]),
         )
 
+    peak = float(np.max(np.abs(bgm)))
+    if peak > 0.891:
+        bgm *= 0.891 / peak
+
     out_path = Path(output_video_path)
+    if out_path.resolve() == Path(video_path).resolve():
+        raise ValueError("Choose a different destination from the source video.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # 3. Zero-re-encode FFmpeg mux (replaces original audio cleanly or mixes when requested)
@@ -355,11 +376,10 @@ def render_mastered_video(
                 "aac",
                 "-b:a",
                 "192k",
-                "-shortest",
                 str(out_path),
             ]
         else:
-            # `normalize=0` keeps original speech at full volume while mixing ducked BGM underneath
+            # Preserve the soundtrack duration and limit the final sum after ducking.
             cmd = [
                 "ffmpeg",
                 "-y",
@@ -370,7 +390,14 @@ def render_mastered_video(
                 "-i",
                 str(bgm_wav),
                 "-filter_complex",
-                "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
+                (
+                    f"[0:a:0]aresample={sr}:async=1:first_pts=0,"
+                    "aformat=channel_layouts=stereo[original];"
+                    "[original][1:a:0]amix=inputs=2:duration=longest:"
+                    "dropout_transition=0:normalize=0,"
+                    f"atrim=end_sample={total_samples},"
+                    "alimiter=limit=0.891:level=0:latency=1[aout]"
+                ),
                 "-map",
                 "0:v:0",
                 "-map",
@@ -383,7 +410,19 @@ def render_mastered_video(
                 "192k",
                 str(out_path),
             ]
-        subprocess.run(cmd, check=True)
+        with tempfile.NamedTemporaryFile(
+            dir=out_path.parent, prefix=f".{out_path.stem}.", suffix=out_path.suffix, delete=False
+        ) as temp:
+            staged = Path(temp.name)
+        try:
+            cmd[1:1] = ["-nostdin"]
+            cmd[-1] = str(staged)
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode:
+                raise RuntimeError(f"FFmpeg could not create {out_path.name}: {result.stderr.strip()}")
+            os.replace(staged, out_path)
+        finally:
+            staged.unlink(missing_ok=True)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {

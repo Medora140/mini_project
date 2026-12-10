@@ -20,7 +20,7 @@ def run_latency_vram_benchmark(
     ctrl = EngineController()
     try:
         # Warm up GPU vision models once before timing
-        ctrl._ensure_vision_loaded()
+        _ = ctrl._ensure_vision_loaded().vision
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats(0)
 
@@ -45,6 +45,8 @@ def run_latency_vram_benchmark(
 
             # Export mastered output
             out_mp4 = Path(tmpdir) / "bench_mastered.mp4"
+            if not recs["single_song_top_k"]:
+                raise ValueError("Benchmark input has no suitable catalog soundtrack.")
             top_tid = recs["single_song_top_k"][0]["track_id"]
             master_res = ctrl.export_mastered_video(
                 video_path=test_vid,

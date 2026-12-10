@@ -1,6 +1,7 @@
 # Camelot Wheel harmonic compatibility, smart transition selection (1.5s beat-matched crossfade vs. 0.8s clean fade), post-transition exact chapter lengths, dual-boundary (active_start/end vs. loop_body_start/end) slicing, and downbeat-snapped atempo (0.97–1.03) solving.
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -117,7 +118,8 @@ def _solve_downbeat_and_atempo(
 
     # No downbeat inside ±3% window -> exact trim with neutral tempo
     end_sec = min(active_end, desired_end)
-    return round(active_start, 4), round(end_sec, 4), 1.0
+    atempo = float(np.clip((end_sec - active_start) / max(target_dur, 1e-4), atempo_min, 1.0))
+    return round(active_start, 4), round(end_sec, 4), round(atempo, 5)
 
 
 def build_mastering_plan(
@@ -137,8 +139,29 @@ def build_mastering_plan(
       [{"chapter_id": 0, "start_sec": 0.0, "end_sec": 48.5, "track_id": "<uuid>"}, ...]
     (Pass 1 entry spanning [0.0, video_duration_sec] for Single-Song Mode.)
     """
+    if not math.isfinite(video_duration_sec) or video_duration_sec <= 0:
+        raise ValueError("Mastering requires a positive video duration.")
     if not chapter_selections:
         raise ValueError("chapter_selections cannot be empty.")
+
+    # One song assigned to adjacent chapters plays continuously through their boundary.
+    selections: list[dict[str, Any]] = []
+    previous_end = 0.0
+    for selection in chapter_selections:
+        start = float(selection["start_sec"])
+        end = float(selection["end_sec"])
+        if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            raise ValueError("Chapter boundaries must be finite and increasing.")
+        if abs(start - previous_end) > 0.01:
+            raise ValueError("Chapters must cover a continuous video timeline.")
+        previous_end = end
+        if selections and selection["track_id"] == selections[-1]["track_id"]:
+            selections[-1]["end_sec"] = end
+        else:
+            selections.append(dict(selection))
+    if abs(previous_end - video_duration_sec) > 0.01:
+        raise ValueError("The final chapter must end at the video duration.")
+    chapter_selections = selections
 
     m_cfg = cfg["mastering"]
     atempo_min = float(m_cfg["atempo_min"])
@@ -163,6 +186,10 @@ def build_mastering_plan(
             key_b=resolved_tracks[i + 1]["camelot_key"],
             mastering_cfg=m_cfg,
         )
+        if tr["type"] == "crossfade":
+            left = float(chapter_selections[i]["end_sec"]) - float(chapter_selections[i]["start_sec"])
+            right = float(chapter_selections[i + 1]["end_sec"]) - float(chapter_selections[i + 1]["start_sec"])
+            tr["duration_sec"] = min(tr["duration_sec"], 0.5 * left, 0.5 * right)
         transitions.append(tr)
 
     # 2. Compute exact post-transition render durations so cumulative drift == 0
@@ -176,7 +203,7 @@ def build_mastering_plan(
             t_start = 0.0
         if i == n_seg - 1:
             t_end = float(video_duration_sec)
-        base_dur = max(0.25, t_end - t_start)
+        base_dur = t_end - t_start
 
         prev_tr = transitions[i - 1] if i > 0 else None
         next_tr = transitions[i] if i < n_seg - 1 else None

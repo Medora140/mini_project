@@ -1,10 +1,12 @@
 import argparse
+import hashlib
 import json
 import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from src.common.artifacts import write_json_atomic
 from src.common.config import load_config
 from src.video_engine.media_loader import probe_video
 from src.video_engine.motion_analyzer import analyze_video_motion
@@ -16,12 +18,33 @@ from src.video_engine.vision_models import WarmVisionManager
 class VideoAnalysisPipeline:
     def __init__(self, config_path: Path | str | None = None):
         self.cfg = load_config(config_path)
-        self.vision = WarmVisionManager(self.cfg)
-        self.occasion_tags = [
-            t for t, c in zip(self.vision.tags, self.vision.categories) if c == "occasion"
-        ]
+        self._vision: WarmVisionManager | None = None
         self.cache_dir = Path(self.cfg["resolved_paths"]["cache_dir"])
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def vision(self) -> WarmVisionManager:
+        if self._vision is None:
+            self._vision = WarmVisionManager(self.cfg)
+        return self._vision
+
+    @property
+    def loaded_vision(self) -> WarmVisionManager | None:
+        return self._vision
+
+    def _cache_signature(self) -> str:
+        inputs = {
+            "version": 3,
+            "hardware": self.cfg["hardware"],
+            "vision": self.cfg["video_engine"],
+            "router": self.cfg["router"],
+        }
+        digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
+        for key in ("canonical_tags_yaml", "kinetics_tag_map_json"):
+            path = Path(self.cfg["resolved_paths"][key])
+            if path.is_file():
+                digest.update(path.read_bytes())
+        return digest.hexdigest()
 
     def analyze_video(
         self, video_path: Path | str, use_cache: bool = True
@@ -31,9 +54,14 @@ class VideoAnalysisPipeline:
         cache_file = self.cache_dir / f"{meta.sha256}.json"
 
         if use_cache and cache_file.exists():
-            cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            cached["cache_hit"] = True
-            return cached
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cached = None
+            if isinstance(cached, dict) and cached.get("cache_signature") == self._cache_signature():
+                cached["cache_hit"] = True
+                cached["metadata"] = asdict(meta)
+                return cached
 
         t0 = time.perf_counter()
         vad = analyze_speech(
@@ -61,7 +89,10 @@ class VideoAnalysisPipeline:
             enriched_windows=enriched_windows,
             motion_summary=motion,
             tag_order=self.vision.tags,
-            occasion_tags=self.occasion_tags,
+            occasion_tags=[
+                tag for tag, cat in zip(self.vision.tags, self.vision.categories, strict=True)
+                if cat == "occasion"
+            ],
             cfg=self.cfg,
         )
         t_router = time.perf_counter() - t3
@@ -69,6 +100,7 @@ class VideoAnalysisPipeline:
         result: dict[str, Any] = {
             "video_id": f"vid_{meta.sha256[:12]}",
             "cache_hit": False,
+            "cache_signature": self._cache_signature(),
             "metadata": asdict(meta),
             "speech": vad,
             "recommended_mode": narrative["recommended_mode"],
@@ -90,7 +122,7 @@ class VideoAnalysisPipeline:
             },
         }
 
-        cache_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        write_json_atomic(cache_file, result)
         return result
 
 

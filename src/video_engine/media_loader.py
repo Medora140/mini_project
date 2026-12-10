@@ -1,5 +1,7 @@
 import json
+import math
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -23,13 +25,12 @@ class VideoMetadata:
 
 
 def _parse_fps(rate_str: str | None) -> float:
-    if not rate_str or rate_str == "0/0":
+    try:
+        num, sep, den = (rate_str or "").partition("/")
+        rate = float(num) / (float(den) if sep else 1.0)
+    except (ValueError, ZeroDivisionError):
         return 30.0
-    if "/" in rate_str:
-        num, den = rate_str.split("/", 1)
-        den_f = float(den)
-        return float(num) / den_f if den_f > 0 else 30.0
-    return float(rate_str)
+    return rate if math.isfinite(rate) and rate > 0.0 else 30.0
 
 
 def probe_video(video_path: Path | str) -> VideoMetadata:
@@ -47,8 +48,10 @@ def probe_video(video_path: Path | str) -> VideoMetadata:
         "-show_streams",
         str(path),
     ]
-    out = subprocess.check_output(cmd, text=True)
-    info = json.loads(out)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError(f"Could not probe {path.name}: {result.stderr.strip()}")
+    info = json.loads(result.stdout)
 
     streams = info.get("streams", [])
     video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -60,8 +63,15 @@ def probe_video(video_path: Path | str) -> VideoMetadata:
     width = int(video_stream.get("width", 0))
     height = int(video_stream.get("height", 0))
 
-    dur_raw = video_stream.get("duration") or info.get("format", {}).get("duration") or 0.0
-    duration_sec = float(dur_raw)
+    duration_sec = 0.0
+    for value in (video_stream.get("duration"), info.get("format", {}).get("duration")):
+        try:
+            duration = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(duration) and duration > 0:
+            duration_sec = duration
+            break
 
     nb_frames_raw = video_stream.get("nb_frames")
     if nb_frames_raw and str(nb_frames_raw).isdigit():
@@ -87,7 +97,10 @@ def probe_video(video_path: Path | str) -> VideoMetadata:
 def _open_decord_reader(
     video_path: str, width: int = -1, height: int = -1
 ):
-    import decord
+    try:
+        import decord
+    except (ImportError, OSError):
+        return None
 
     # Try NVDEC first; gracefully fall back to fast CPU context if wheel is CPU-only
     for ctx_fn in (lambda: decord.gpu(0), lambda: decord.cpu(0)):
@@ -142,30 +155,30 @@ def stream_motion_frames(
         "rgb24",
         "pipe:1",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     frame_cursor = 0
-    try:
-        assert proc.stdout is not None
-        while True:
-            raw = _read_exact(proc.stdout, chunk_bytes)
-            if not raw:
-                break
-            usable = (len(raw) // frame_bytes) * frame_bytes
-            if usable == 0:
-                break
-            n_frames = usable // frame_bytes
-            arr = np.frombuffer(raw[:usable], dtype=np.uint8).reshape(
-                (n_frames, target_h, target_w, 3)
-            )
-            ts = (np.arange(frame_cursor, frame_cursor + n_frames, dtype=np.float64)) / eff_fps
-            frame_cursor += n_frames
-            yield ts, arr.copy()
-    finally:
-        if proc.stdout:
-            proc.stdout.close()
-        if proc.stderr:
-            proc.stderr.close()
-        proc.wait()
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            while raw := _read_exact(proc.stdout, chunk_bytes):
+                usable = (len(raw) // frame_bytes) * frame_bytes
+                if not usable:
+                    break
+                n_frames = usable // frame_bytes
+                arr = np.frombuffer(raw[:usable], dtype=np.uint8).reshape(
+                    (n_frames, target_h, target_w, 3)
+                )
+                ts = np.arange(frame_cursor, frame_cursor + n_frames, dtype=np.float64) / eff_fps
+                frame_cursor += n_frames
+                yield ts, arr.copy()
+            if proc.wait() != 0 or not frame_cursor:
+                errors.seek(0)
+                detail = errors.read(2048).decode(errors="replace").strip()
+                raise ValueError(f"Could not decode motion frames from {Path(path_str).name}: {detail}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def sample_frames_at_timestamps(
@@ -183,27 +196,40 @@ def sample_frames_at_timestamps(
     w, h = (int(resize[0]), int(resize[1])) if resize else (-1, -1)
 
     vr = _open_decord_reader(path_str, width=w, height=h)
+    if not timestamps_sec:
+        return np.empty((0, max(0, h), max(0, w), 3), dtype=np.uint8)
     if vr is not None:
-        n_frames = len(vr)
-        indices = [
-            int(np.clip(round(t * meta.fps), 0, n_frames - 1)) for t in timestamps_sec
-        ]
-        return vr.get_batch(indices).asnumpy()
+        try:
+            n_frames = len(vr)
+            indices = [
+                int(np.clip(round(t * meta.fps), 0, n_frames - 1)) for t in timestamps_sec
+            ]
+            return vr.get_batch(indices).asnumpy()
+        except Exception:
+            # Decoder initialization can succeed before a particular seek fails.
+            pass
 
     # Fallback via OpenCV seek
     cap = cv2.VideoCapture(path_str)
-    frames: list[np.ndarray] = []
+    frames: list[np.ndarray | None] = []
     try:
         for t in timestamps_sec:
             idx = int(np.clip(round(t * meta.fps), 0, max(0, meta.total_frames - 1)))
             cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
             ok, bgr = cap.read()
             if not ok:
-                bgr = np.zeros((h if h > 0 else 224, w if w > 0 else 224, 3), dtype=np.uint8)
+                frames.append(None)
+                continue
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             if resize and (rgb.shape[1], rgb.shape[0]) != (w, h):
                 rgb = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_AREA)
             frames.append(rgb)
     finally:
         cap.release()
-    return np.stack(frames, axis=0)
+    available = [index for index, frame in enumerate(frames) if frame is not None]
+    if not available:
+        raise ValueError(f"No requested frames could be decoded from {Path(path_str).name}.")
+    return np.stack([
+        frame if frame is not None else frames[min(available, key=lambda good: abs(good - index))]
+        for index, frame in enumerate(frames)
+    ], axis=0)

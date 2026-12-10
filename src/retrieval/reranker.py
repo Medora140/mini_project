@@ -1,10 +1,13 @@
 # Globally calibrated Late-Fusion scorer (using fixed bounds from data/calibration.json—zero batch Min-Max distortion), live OtoPittan Valence–Arousal slider re-ranking (< 50 ms on cached features), and unified JSON output for both Single-Song (Mode 1) and Multi-Song Chapters (Mode 2).
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from src.common.semantics import CELEBRATORY_OCCASIONS, FUNERAL
 
 
 def _clip01(val: float) -> float:
@@ -51,8 +54,8 @@ class LateFusionReranker:
             self.cal = json.loads(cal_file.read_text(encoding="utf-8"))
         else:
             self.cal = {
-                "clap_sim_low": 0.15,
-                "clap_sim_high": 0.55,
+                "clap_center": 0.30,
+                "clap_scale": 0.10,
                 "va_max_dist": 2.8284,
                 "bpm_max_delta": 40.0,
             }
@@ -75,9 +78,8 @@ class LateFusionReranker:
         top_k: int = 10,
     ) -> list[dict[str, Any]]:
         w = self.weights
-        clap_low = float(self.cal["clap_sim_low"])
-        clap_high = float(self.cal["clap_sim_high"])
-        clap_span = max(clap_high - clap_low, 0.05)
+        center = float(self.cal.get("clap_center", 0.30))
+        scale = max(float(self.cal.get("clap_scale", 0.10)), 1e-4)
         va_max = max(float(self.cal["va_max_dist"]), 1e-4)
         bpm_max = max(float(self.cal["bpm_max_delta"]), 1.0)
         soft_occ_boost = float(self.ret_cfg["tier3_soft_occasion_boost"])
@@ -89,7 +91,9 @@ class LateFusionReranker:
         for cand in candidates:
             p = cand["payload"]
             raw_clap = float(cand["clap_sim"])
-            cal_clap = _clip01((raw_clap - clap_low) / clap_span)
+            corrected_clap = float(cand.get("clap_corrected", raw_clap))
+            normalized_clap = float(np.clip((corrected_clap - center) / scale, -30.0, 30.0))
+            cal_clap = 1.0 / (1.0 + math.exp(-normalized_clap))
 
             trk_tags = list(p.get("top_tags") or [])
             tag_jac = _tag_jaccard(sparse_top_tags, trk_tags)
@@ -120,22 +124,38 @@ class LateFusionReranker:
                 else 0.0
             )
 
+            # Repeated visual ceremony cues carry more meaning than edit pace.
+            # Keep the term continuous for other low-valence, low-arousal profiles.
+            somber_margin = float(p.get("somber_margin") or 0)
+            somber_fit = 0.0
+            mood_contradiction = 0.0
+            if occasion_lock == FUNERAL:
+                somber_fit = 0.23 * _clip01((somber_margin + 0.05) / 0.25)
+                somber_fit += 0.12 * _clip01(-trk_v) + 0.06 * _clip01(-trk_a)
+            elif adj_v <= -0.25 and adj_a <= 0.20:
+                mood_contradiction = 0.12 * _clip01(trk_v - adj_v)
+                if p.get("occasion") in CELEBRATORY_OCCASIONS:
+                    mood_contradiction += 0.10
+
             w_arc = float(w["arc_sim"]) if use_arc_sim else 0.0
+            bpm_weight = float(w["bpm_penalty"]) * (0.5 if occasion_lock == FUNERAL else 1.0)
             final_score = (
                 float(w["clap_sim"]) * cal_clap
                 + float(w["tag_jaccard"]) * tag_jac
                 + w_arc * arc_sim
-                - float(w["bpm_penalty"]) * bpm_pen
+                - bpm_weight * bpm_pen
                 - float(w["va_penalty"]) * cal_va
                 - float(w["vocal_penalty"]) * vocal_pen
                 + occ_bonus
+                + somber_fit
+                - mood_contradiction
             )
 
             scored.append(
                 {
                     "track_id": cand["track_id"],
                     "title": str(p.get("title", cand["track_id"])),
-                    "score": round(final_score, 4),
+                    "score": final_score,
                     "bpm": round(trk_bpm, 1),
                     "key": str(p.get("camelot_key", "8B")),
                     "valence": round(trk_v, 3),
@@ -145,7 +165,12 @@ class LateFusionReranker:
                     "top_tags": trk_tags[:5],
                     "breakdown": {
                         "cal_clap": round(cal_clap, 4),
-                        "raw_clap": round(raw_clap, 4),
+                        "raw_clap": round(raw_clap, 5),
+                        "corrected_clap": round(corrected_clap, 5),
+                        "hubness_penalty": round(float(cand.get("hubness_penalty", 0.0)), 5),
+                        "somber_margin": round(somber_margin, 5),
+                        "somber_fit": round(somber_fit, 5),
+                        "mood_contradiction": round(mood_contradiction, 5),
                         "tag_jaccard": round(tag_jac, 4),
                         "arc_sim": round(arc_sim, 4),
                         "bpm_penalty": round(bpm_pen, 4),
@@ -156,8 +181,9 @@ class LateFusionReranker:
                 }
             )
 
-        scored.sort(key=lambda x: x["score"], reverse=True)
+        scored.sort(key=lambda item: (-item["score"], item["track_id"]))
         out = scored[:top_k]
         for rank_idx, item in enumerate(out, start=1):
             item["rank"] = rank_idx
+            item["score"] = round(item["score"], 4)
         return out

@@ -1,42 +1,69 @@
-# Global Calibration Bounds
-
-import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from src.common.artifacts import write_json_atomic
 from src.common.db import TrackDB
+from src.common.semantics import SOMBER_TAGS
+
+if TYPE_CHECKING:
+    from src.common.vector_store import LocalVectorStore
 
 
-def compute_and_save_calibration(db: TrackDB, out_path: Path | str) -> dict[str, Any]:
-    rows = db.list_all_indexed()
-    all_tag_sims: list[float] = []
-    va_points: list[tuple[float, float]] = []
-
-    for r in rows:
-        if r.get("tag_scores_json"):
-            scores = json.loads(r["tag_scores_json"])
-            all_tag_sims.extend(float(v) for v in scores.values())
-        if r.get("valence") is not None and r.get("arousal") is not None:
-            va_points.append((float(r["valence"]), float(r["arousal"])))
-
-    if len(all_tag_sims) >= 20:
-        clap_low = float(np.percentile(all_tag_sims, 5))
-        clap_high = float(np.percentile(all_tag_sims, 95))
-        if clap_high - clap_low < 0.05:
-            clap_low, clap_high = 0.15, 0.45
-    else:
-        clap_low, clap_high = 0.15, 0.45
-
-    calibration = {
-        "indexed_track_count": len(rows),
-        "clap_sim_low": round(clap_low, 4),
-        "clap_sim_high": round(clap_high, 4),
-        "va_max_dist": 2.8284,  # max Euclidean distance in [-1, 1]^2
+def compute_and_save_calibration(
+    db: TrackDB,
+    out_path: Path | str,
+    vector_store: "LocalVectorStore | None" = None,
+    tag_embeddings: np.ndarray | None = None,
+    tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """Fit one global calibration to independent CLAP text queries over the entire catalog."""
+    ids = {row["track_id"] for row in db.list_all_indexed()}
+    calibration: dict[str, Any] = {
+        "version": 3,
+        "indexed_track_count": len(ids),
+        "clap_center": 0.3,
+        "clap_scale": 0.10,
+        "hubness_strength": 0.50,
+        "hubness_probe_top_k": 5,
+        "hubness_mean": 0.0,
+        "track_hubness": {},
+        "va_max_dist": 2.8284,
         "bpm_max_delta": 40.0,
     }
-    out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(calibration, indent=2), encoding="utf-8")
+    if vector_store is not None and tag_embeddings is not None:
+        points = {str(point.id): point.vector for point in vector_store.iter_points(with_vectors=True)}
+        if points.keys() != ids:
+            raise RuntimeError("SQLite and Qdrant differ after reconciliation. Calibration was not replaced.")
+        if points:
+            names = sorted(ids)
+            audio = np.asarray([points[tid] for tid in names], dtype=np.float32)
+            probes = np.asarray(tag_embeddings, dtype=np.float32)
+            if audio.ndim != 2 or probes.ndim != 2 or audio.shape[1] != probes.shape[1]:
+                raise ValueError("CLAP index and text bank vector dimensions differ.")
+            probes = probes / np.maximum(np.linalg.norm(probes, axis=1, keepdims=True), 1e-8)
+            if tags:
+                indices = [tags.index(tag) for tag in SOMBER_TAGS if tag in tags]
+                if indices:
+                    blend = probes[indices].mean(axis=0)
+                    blend /= max(float(np.linalg.norm(blend)), 1e-8)
+                    probes = np.vstack((probes, blend))
+            audio /= np.maximum(np.linalg.norm(audio, axis=1, keepdims=True), 1e-8)
+            scores = probes @ audio.T
+            neighbors = min(calibration["hubness_probe_top_k"], len(names))
+            top_hits = np.argsort(-scores, axis=1, kind="stable")[:, :neighbors]
+            hubness = np.bincount(top_hits.ravel(), minlength=len(names)) / len(probes)
+            center = neighbors / len(names)
+            excess = np.maximum(hubness - center, 0.0)
+            corrected = scores - calibration["hubness_strength"] * excess
+            q25, median, q75 = np.percentile(corrected, [25, 50, 75])
+            calibration.update(
+                clap_center=round(float(median), 6),
+                clap_scale=round(max(float(q75 - q25) / 1.349, 0.035), 6),
+                hubness_mean=round(center, 6),
+                track_hubness=dict(zip(names, (round(float(v), 6) for v in hubness))),
+            )
+    write_json_atomic(out_path, calibration)
     return calibration
+

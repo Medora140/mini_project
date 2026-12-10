@@ -11,7 +11,6 @@ import torch.nn.functional as F
 import yaml
 from transformers import (
     AutoModel,
-    AutoProcessor,
     VideoMAEForVideoClassification,
     VideoMAEImageProcessor,
     XCLIPModel,
@@ -146,7 +145,15 @@ class WarmVisionManager:
         )
 
         # Pre-encode all 150 visual tag prompts ONCE at startup
-        self.tag_text_embeds = self._encode_all_visual_prompts()
+        try:
+            self.tag_text_embeds = self._encode_all_visual_prompts()
+        except Exception as exc:
+            if self.branch_a_backend != "internvideo2":
+                raise
+            warnings.warn(f"InternVideo2 prompt encoding failed: {exc}. Using X-CLIP.", RuntimeWarning)
+            self.branch_a_model = None
+            self._init_branch_a("", ve_cfg["fallback_clip_model_id"])
+            self.tag_text_embeds = self._encode_all_visual_prompts()
 
         # --- Branch B: VideoMAE-base (Kinetics-400) ---
         self.videomae_id = ve_cfg.get("videomae_model_id", "MCG-NJU/videomae-base-finetuned-kinetics")
@@ -196,7 +203,12 @@ class WarmVisionManager:
             for i in range(0, len(self.visual_prompts), batch_size):
                 batch_txt = self.visual_prompts[i : i + batch_size]
                 if self.branch_a_backend == "internvideo2":
-                    feats = _unwrap_tensor(self.branch_a_model.encode_text(batch_txt)).float()
+                    tokenizer = self.branch_a_model.tokenizer
+                    tokens = torch.stack([
+                        torch.as_tensor(tokenizer(text), dtype=torch.long).flatten()
+                        for text in batch_txt
+                    ]).to(self.device)
+                    feats = _unwrap_tensor(self.branch_a_model.encode_text(tokens)).float()
                 else:
                     tok = self.branch_a_processor(
                         text=batch_txt, return_tensors="pt", padding=True, truncation=True
@@ -246,6 +258,8 @@ class WarmVisionManager:
                 v_feat = _unwrap_tensor(self.branch_a_model.get_video_features(pixel_values=pv)).float()
 
             v_feat = F.normalize(v_feat, p=2, dim=-1).squeeze(0).cpu()
+            if v_feat.shape != self.tag_text_embeds.shape[1:] or not torch.isfinite(v_feat).all():
+                raise ValueError(f"{self.branch_a_backend} returned an invalid video projection.")
             sims = torch.matmul(self.tag_text_embeds, v_feat).numpy()
         return sims
 
@@ -285,7 +299,10 @@ class WarmVisionManager:
             peak_sec = float(w["peak_flow_sec"])
 
             # Branch A: 8 evenly spaced frames inside the window
-            ts_a = [round(float(t), 4) for t in np.linspace(w_start, max(w_start + 0.05, w_end - 0.05), n_iv_frames)]
+            ts_a = [
+                round(float(t), 4)
+                for t in np.linspace(w_start, max(w_start, w_end - 0.05), n_iv_frames)
+            ]
             frames_8 = sample_frames_at_timestamps(video_path, meta, ts_a, resize=(224, 224))
             sims_a = self._score_branch_a(frames_8)
             color_stats = compute_log_chroma_features(frames_8)
