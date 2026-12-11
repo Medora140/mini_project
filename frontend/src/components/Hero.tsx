@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { ArrowDownRight, AudioWaveform, ArrowUpRight, Clapperboard, Sparkles } from "lucide-react"
 import AsteroidBeltPlanet from "@/components/ui/asteroid-belt-planet"
 import { Button } from "@/components/ui/button"
@@ -5,12 +6,30 @@ import { Badge } from "@/components/ui/badge"
 import { EqualizerBars } from "@/components/ui/equalizer"
 import { heroMediaImages } from "@/lib/assets"
 
+function useIsNarrowScreen() {
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
+  )
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)")
+    const sync = () => setIsNarrow(query.matches)
+    sync()
+    query.addEventListener("change", sync)
+    return () => query.removeEventListener("change", sync)
+  }, [])
+
+  return isNarrow
+}
+
 export function Hero() {
+  const isNarrow = useIsNarrowScreen()
+
   return (
     <header className="relative isolate min-h-[690px] overflow-hidden border-b border-border/80 lg:min-h-[760px]">
       <div className="studio-grid pointer-events-none absolute inset-0 -z-10 bg-studio-grid opacity-45" />
       <AsteroidBeltPlanet
-        className="invisible pointer-events-none absolute inset-0 z-0 h-full w-full lg:visible"
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full opacity-[0.35] brightness-75 md:pointer-events-auto md:opacity-100 md:brightness-100"
         height="100%"
         mediaCards={heroMediaImages}
         interactive
@@ -20,7 +39,7 @@ export function Hero() {
         params={{
           ink: "#f2f0ea",
           background: "#000000",
-          center: [0.68, 0.48],
+          center: isNarrow ? [0.5, 0.45] : [0.68, 0.48],
           size: 0.94,
           craters: 1,
           relief: 1,
@@ -47,6 +66,10 @@ export function Hero() {
           exposure: 1,
           seed: 7,
         }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-r from-[#0b0d12]/65 via-[#0b0d12]/35 to-transparent md:hidden"
       />
 
       <div className="relative z-10 mx-auto flex min-h-[690px] max-w-[1440px] flex-col px-4 pb-14 pt-5 sm:px-6 sm:pb-16 sm:pt-7 lg:min-h-[760px] lg:px-9">
