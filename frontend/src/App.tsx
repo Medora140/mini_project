@@ -42,10 +42,33 @@ export default function App() {
   async function handleUpload(file: File) {
     setError(null)
     setBusy(true)
+    let current: StudioSession | null = null
     try {
-      const current = await getCurrentSession()
+      current = await getCurrentSession()
+      receive({
+        ...current,
+        video_name: file.name,
+        video_url: null,
+        analysis: null,
+        narrative_summary: null,
+        recommendations: null,
+        single_track_id: null,
+        chapter_track_map: {},
+        active_chapter: 0,
+        job: {
+          id: null,
+          kind: null,
+          status: "running",
+          progress: 0,
+          message: "Uploading replacement video",
+        },
+        export_url: null,
+        download_url: null,
+        export_result: null,
+      })
       receive(await api.uploadVideo(current.session_id, file))
     } catch (cause) {
+      if (current) receive(current)
       setError(cause instanceof Error ? cause.message : "Video upload failed.")
     } finally {
       setBusy(false)

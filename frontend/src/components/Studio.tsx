@@ -28,6 +28,7 @@ interface StudioProps {
 
 export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onModeChange, onMoodApply, onChapterSelect, onTrackSelect, onGenerate, onExport }: StudioProps) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const sourceVideoRef = useRef<HTMLVideoElement>(null)
   const [dragging, setDragging] = useState(false)
   const [useCache, setUseCache] = useState(true)
   const [valence, setValence] = useState(0)
@@ -44,6 +45,10 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
     setValence(session?.recommendations?.slider_offsets?.valence ?? 0)
     setArousal(session?.recommendations?.slider_offsets?.arousal ?? 0)
   }, [session?.recommendations?.slider_offsets?.valence, session?.recommendations?.slider_offsets?.arousal])
+
+  useEffect(() => {
+    sourceVideoRef.current?.load()
+  }, [session?.video_url])
 
   const analysis = session?.analysis ?? null
   const recommendations = session?.recommendations ?? null
@@ -64,7 +69,7 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
 
   function handleFiles(files: FileList | null) {
     const file = files?.[0]
-    if (file) onUpload(file)
+    if (file && !anyBusy) onUpload(file)
   }
   function onFileInput(event: ChangeEvent<HTMLInputElement>) {
     handleFiles(event.target.files)
@@ -93,11 +98,11 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
             <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-6"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-blue-300"><FileVideo2 size={17} /></span><div><p className="eyebrow">01 · Source</p><h3 className="mt-1 text-sm font-semibold">Video input</h3></div></div>{hasVideo && <Badge variant="success">READY</Badge>}</div>
             <div className="p-5 sm:p-6">
               {!hasVideo ? <div role="button" tabIndex={0} onClick={() => inputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); inputRef.current?.click() } }} onDragEnter={(event) => { event.preventDefault(); setDragging(true) }} onDragOver={(event) => { event.preventDefault(); setDragging(true) }} onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false) }} onDrop={onDrop} className={`dropzone ${dragging ? "is-dragging" : ""} flex min-h-[245px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-slate-600/80 px-5 text-center`} aria-label="Choose or drop a video file">
-                <input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} />
+                <input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} disabled={anyBusy} />
                 <span className="grid h-14 w-14 place-items-center rounded-2xl border border-border bg-panel text-blue-300 shadow-glow"><FileVideo2 size={22} /></span><p className="mt-4 text-sm font-semibold text-ink">Drop your video here</p><p className="mt-1.5 text-xs text-secondary">or choose a file from your computer</p><span className="mt-4 rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[9px] uppercase tracking-[.1em] text-muted">MP4 · MOV · MKV · AVI</span>
               </div> : <div className="overflow-hidden rounded-2xl border border-border bg-black">
-                <video key={session?.video_url} src={session?.video_url ?? undefined} controls playsInline className="aspect-video max-h-[380px] w-full bg-black object-contain" aria-label="Uploaded source video preview" />
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-panel px-4 py-3"><span className="flex min-w-0 items-center gap-2 text-xs text-secondary"><FileVideo2 size={14} className="shrink-0 text-blue-300" /><span className="truncate">{session?.video_name}</span></span><button type="button" onClick={() => inputRef.current?.click()} className="text-[10px] font-semibold text-blue-300 transition hover:text-blue-200">Replace video</button><input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} /></div>
+                <video ref={sourceVideoRef} key={session?.video_url} src={session?.video_url ?? undefined} controls playsInline preload="metadata" className="aspect-video max-h-[380px] w-full bg-black object-contain" aria-label="Uploaded source video preview" />
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-panel px-4 py-3"><span className="flex min-w-0 items-center gap-2 text-xs text-secondary"><FileVideo2 size={14} className="shrink-0 text-blue-300" /><span className="truncate">{session?.video_name}</span></span><button type="button" onClick={() => inputRef.current?.click()} disabled={anyBusy} className="text-[10px] font-semibold text-blue-300 transition hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-50">Replace video</button><input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} disabled={anyBusy} /></div>
               </div>}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-4"><label className="flex cursor-pointer items-center gap-2.5 text-xs text-secondary"><Switch checked={useCache} onCheckedChange={setUseCache} aria-label="Use SHA-256 analysis cache" />Use SHA-256 cache</label><Button size="sm" onClick={() => onAnalyze(useCache)} disabled={!hasVideo || anyBusy}>{activeJob && session?.job.kind === "analysis" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={14} />}{analysis ? "Re-analyze video" : "Analyze video"}</Button></div>
             </div>

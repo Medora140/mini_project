@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -23,12 +24,15 @@ TOP_K = 3
 CONFIG = load_config()
 CACHE_ROOT = Path(CONFIG["resolved_paths"]["cache_dir"]).resolve()
 SESSION_ROOT = CACHE_ROOT / "web_sessions"
+EXPORT_ROOT = PROJECT_ROOT / "data" / "exports"
 
 
 @dataclass
 class StudioSession:
     session_id: str
     video_path: Path | None = None
+    video_name: str | None = None
+    video_revision: str | None = None
     analysis: dict[str, Any] | None = None
     recommendations: dict[str, Any] | None = None
     mode: Literal["single_song", "multi_song"] = "single_song"
@@ -232,8 +236,11 @@ def _snapshot(state: StudioSession) -> dict[str, Any]:
         recommendations = state.recommendations
         return {
             "session_id": state.session_id,
-            "video_name": video_path.name if video_path else None,
-            "video_url": f"/api/sessions/{state.session_id}/video" if video_path and video_path.is_file() else None,
+            "video_name": state.video_name or (video_path.name if video_path else None),
+            "video_url": (
+                f"/api/sessions/{state.session_id}/video?v={state.video_revision or video_path.stat().st_mtime_ns}"
+                if video_path and video_path.is_file() else None
+            ),
             "analysis": analysis,
             "narrative_summary": _narrative_summary(analysis, recommendations),
             "recommendations": recommendations,
@@ -242,8 +249,14 @@ def _snapshot(state: StudioSession) -> dict[str, Any]:
             "chapter_track_map": {str(k): v for k, v in state.chapter_track_map.items()},
             "active_chapter": state.active_chapter,
             "job": dict(state.job),
-            "export_url": f"/api/sessions/{state.session_id}/export" if export_path and export_path.is_file() else None,
-            "download_url": f"/api/sessions/{state.session_id}/export/download" if export_path and export_path.is_file() else None,
+            "export_url": (
+                f"/api/sessions/{state.session_id}/export?v={export_path.stat().st_mtime_ns}"
+                if export_path and export_path.is_file() else None
+            ),
+            "download_url": (
+                f"/api/sessions/{state.session_id}/export/download?v={export_path.stat().st_mtime_ns}"
+                if export_path and export_path.is_file() else None
+            ),
             "export_result": state.export_result,
         }
 
@@ -271,30 +284,51 @@ def get_state(session_id: str) -> dict[str, Any]:
 @app.post("/api/sessions/{session_id}/upload")
 async def upload_video(session_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
     state = _get_session(session_id)
-    if _job_is_running(state):
-        raise HTTPException(status_code=409, detail="Wait for the current engine operation to finish before replacing the video.")
     extension = Path(file.filename or "").suffix.lower()
     if extension not in SUPPORTED_VIDEO_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Supported video types: MP4, MOV, MKV and AVI.")
+
+    revision = uuid4().hex
     dest_dir = SESSION_ROOT / session_id / "uploads"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = dest_dir / f"source{extension}"
+    staged_path = dest_dir / f".upload-{revision}.part"
+    dest_path = dest_dir / f"source-{revision}{extension}"
+    with _session_lock:
+        if _job_is_running(state):
+            raise HTTPException(status_code=409, detail="Wait for the current engine operation to finish before replacing the video.")
+        previous_job = dict(state.job)
+        state.job = {
+            "id": revision,
+            "kind": None,
+            "status": "running",
+            "progress": 0.0,
+            "message": "Uploading video",
+        }
+
     byte_count = 0
     try:
-        with dest_path.open("wb") as target:
+        with staged_path.open("wb") as target:
             while chunk := await file.read(1024 * 1024):
                 target.write(chunk)
                 byte_count += len(chunk)
+        if byte_count == 0:
+            raise HTTPException(status_code=400, detail="The uploaded video is empty.")
+        os.replace(staged_path, dest_path)
     except Exception:
-        dest_path.unlink(missing_ok=True)
+        staged_path.unlink(missing_ok=True)
+        with _session_lock:
+            if state.job.get("id") == revision:
+                state.job = previous_job
         raise
     finally:
         await file.close()
-    if byte_count == 0:
-        dest_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="The uploaded video is empty.")
+
+    old_path: Path | None
     with _session_lock:
+        old_path = state.video_path
         state.video_path = dest_path.resolve()
+        state.video_name = Path(file.filename or "").name or dest_path.name
+        state.video_revision = revision
         state.analysis = None
         state.recommendations = None
         state.mode = "single_song"
@@ -304,18 +338,39 @@ async def upload_video(session_id: str, file: UploadFile = File(...)) -> dict[st
         state.export_path = None
         state.export_result = None
         state.job = {"id": None, "kind": None, "status": "idle", "progress": 0.0, "message": "Video uploaded"}
+
+    # Versioned filenames prevent a browser from reusing bytes from an earlier upload.
+    # Remove prior source files when possible; an active Windows media handle may defer cleanup.
+    for stale_path in dest_dir.glob("source*"):
+        if stale_path != dest_path:
+            try:
+                stale_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if old_path and old_path.parent == dest_dir and old_path != dest_path:
+        try:
+            old_path.unlink(missing_ok=True)
+        except OSError:
+            pass
     return _snapshot(state)
 
 
 @app.get("/api/sessions/{session_id}/video")
-def source_video(session_id: str) -> FileResponse:
+def source_video(session_id: str, v: str | None = None) -> FileResponse:
     state = _get_session(session_id)
+    if v and state.video_revision and v != state.video_revision:
+        raise HTTPException(status_code=410, detail="This uploaded video has been replaced.")
     if not state.video_path or not state.video_path.is_file():
         raise HTTPException(status_code=404, detail="Upload a video first.")
     return FileResponse(
         state.video_path,
         media_type=mimetypes.guess_type(state.video_path.name)[0] or "video/mp4",
-        headers={"Content-Disposition": f'inline; filename="{state.video_path.name}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{state.video_path.name}"',
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
     )
 
 
@@ -474,9 +529,10 @@ def export_video(session_id: str, request: ExportRequest) -> dict[str, Any]:
         if missing:
             raise HTTPException(status_code=400, detail=f"Choose a soundtrack for chapter(s): {', '.join(str(i + 1) for i in missing)}.")
 
-    filename_stem = Path(request.filename or f"{state.video_path.stem}_bgm").stem
+    source_stem = Path(state.video_name or state.video_path.stem).stem
+    filename_stem = Path(request.filename or f"{source_stem}_bgm").stem
     filename_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", filename_stem).strip(".-_")[:100] or "mastered-video"
-    output_dir = SESSION_ROOT / session_id / "exports"
+    output_dir = EXPORT_ROOT
     output_path = output_dir / f"{filename_stem}.mp4"
     mode = state.mode
     single_id = state.single_track_id
@@ -515,7 +571,12 @@ def preview_export(session_id: str) -> FileResponse:
     return FileResponse(
         state.export_path,
         media_type="video/mp4",
-        headers={"Content-Disposition": f'inline; filename="{state.export_path.name}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{state.export_path.name}"',
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
     )
 
 
@@ -524,7 +585,16 @@ def download_export(session_id: str) -> FileResponse:
     state = _get_session(session_id)
     if not state.export_path or not state.export_path.is_file():
         raise HTTPException(status_code=404, detail="No mastered export is available yet.")
-    return FileResponse(state.export_path, media_type="video/mp4", filename=state.export_path.name)
+    return FileResponse(
+        state.export_path,
+        media_type="video/mp4",
+        filename=state.export_path.name,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.get("/api/tracks/{track_id}/audio")
