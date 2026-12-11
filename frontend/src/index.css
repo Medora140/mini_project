@@ -81,6 +81,19 @@ button { color: inherit; }
 .range-input { accent-color: #3B82F6; }
 .audio-preview { width: 100%; height: 38px; filter: invert(.88) hue-rotate(180deg) saturate(.75); opacity: .92; }
 .pulse-dot { animation: pulse 1.8s ease-in-out infinite; }
+.equalizer-bars { display: inline-flex; height: 15px; align-items: center; gap: 2px; }
+.equalizer-bars i { width: 2px; height: 28%; border-radius: 999px; background: currentColor; opacity: .8; transform-origin: center; }
+.equalizer-bars.is-active i { animation: equalizer 850ms ease-in-out infinite alternate; }
+.equalizer-bars.is-active i:nth-child(2n) { animation-duration: 680ms; }
+.equalizer-bars.is-active i:nth-child(3n) { animation-duration: 1s; }
+.hero-fallback-orbit { position: absolute; width: min(78vh, 68vw); aspect-ratio: 1; border: 1px solid rgba(242,240,234,.24); border-radius: 50%; transform: translate(-50%, -50%) rotate(22deg) scaleY(.26); box-shadow: 0 0 26px rgba(96,165,250,.08); }
+.hero-fallback-planet { position: absolute; width: clamp(130px, 23vw, 310px); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: inset -18px -18px 38px rgba(0,0,0,.55), 0 0 50px rgba(206,215,230,.12); }
+.hero-fallback-card { position: absolute; width: clamp(66px, 8vw, 126px); aspect-ratio: 16/9; object-fit: cover; border: 2px solid rgba(242,240,234,.8); border-radius: 9px; background: #121721; box-shadow: 0 7px 24px rgba(0,0,0,.5), 0 0 18px rgba(96,165,250,.14); }
+.vinyl-disc { position: relative; display: grid; place-items: center; border-radius: 999px; background: repeating-radial-gradient(circle, #263042 0 2px, #111720 2px 4px); box-shadow: inset 0 0 0 1px rgba(148,163,184,.3); }
+.vinyl-disc::after { position: absolute; width: 20%; aspect-ratio: 1; border-radius: 50%; background: #60A5FA; box-shadow: 0 0 8px rgba(96,165,250,.5); content: ""; }
+.vinyl-disc.is-playing { animation: vinyl-spin 2s linear infinite; }
+@keyframes equalizer { from { height: 22%; opacity: .55; } to { height: 100%; opacity: 1; } }
+@keyframes vinyl-spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { opacity: .55; box-shadow: 0 0 0 0 rgba(59,130,246,.36); } 50% { opacity: 1; box-shadow: 0 0 0 6px rgba(59,130,246,0); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

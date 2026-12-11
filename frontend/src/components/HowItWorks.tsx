@@ -1,12 +1,13 @@
 import { ArrowUpRight, ScanEye, AudioLines, SlidersHorizontal, Download } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { EqualizerBars } from "@/components/ui/equalizer"
 
 const steps = [
   {
     number: "01",
     title: "Upload your cut",
     copy: "Drop in an MP4, MOV, MKV or AVI. Your source stays in the local project cache.",
-    image: "/assets/02-scene-review.png",
+    image: "/images/02-scene-review.png",
     alt: "An editor reviewing a video cut on a widescreen monitor",
     icon: ScanEye,
   },
@@ -14,7 +15,7 @@ const steps = [
     number: "02",
     title: "Read the story",
     copy: "AI maps scene cues, motion, pacing and voice activity into a chapter-aware profile.",
-    image: "/assets/07-film-review.png",
+    image: "/images/07-film-review.png",
     alt: "A film scene being reviewed with a video and sound timeline",
     icon: AudioLines,
   },
@@ -22,7 +23,7 @@ const steps = [
     number: "03",
     title: "Choose the score",
     copy: "Compare a single global track or assign a distinct recommendation to each chapter.",
-    image: "/assets/03-chapter-timeline.png",
+    image: "/images/03-chapter-timeline.png",
     alt: "A multicolored video and music chapter timeline",
     icon: SlidersHorizontal,
   },
@@ -30,7 +31,7 @@ const steps = [
     number: "04",
     title: "Master the export",
     copy: "Shape the mix, keep or replace source audio, then preview and download the FFmpeg master.",
-    image: "/assets/11-multitrack-studio.png",
+    image: "/images/11-multitrack-studio.png",
     alt: "A producer checking a full video and audio mix across two displays",
     icon: Download,
   },
@@ -42,7 +43,7 @@ export function HowItWorks() {
       <div className="mb-9 flex flex-col justify-between gap-5 sm:mb-11 sm:flex-row sm:items-end">
         <div className="max-w-2xl">
           <Badge variant="secondary" className="mb-4">FOUR STEPS · ONE FINISHED SCORE</Badge>
-          <p className="eyebrow">How it works</p>
+          <p className="eyebrow flex items-center gap-2">How it works <EqualizerBars className="text-blue-300" /></p>
           <h2 className="mt-3 text-3xl font-semibold tracking-[-.045em] text-ink sm:text-4xl">From picture to pulse.</h2>
         </div>
         <p className="max-w-md text-sm leading-6 text-secondary">A clear path from your raw video to a soundtrack that understands where the story changes.</p>

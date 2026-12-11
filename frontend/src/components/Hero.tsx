@@ -2,36 +2,50 @@ import { ArrowDownRight, AudioWaveform, ArrowUpRight, Clapperboard, Sparkles } f
 import AsteroidBeltPlanet from "@/components/ui/asteroid-belt-planet"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { EqualizerBars } from "@/components/ui/equalizer"
+import { heroMediaImages } from "@/lib/assets"
 
 export function Hero() {
   return (
     <header className="relative isolate min-h-[690px] overflow-hidden border-b border-border/80 lg:min-h-[760px]">
       <div className="studio-grid pointer-events-none absolute inset-0 -z-10 bg-studio-grid opacity-45" />
       <AsteroidBeltPlanet
-        className="absolute inset-0 z-0"
+        className="invisible pointer-events-none absolute inset-0 z-0 h-full w-full lg:visible"
         height="100%"
+        mediaCards={heroMediaImages}
         interactive
-        shatter
-        reform={2600}
+        shatter={false}
         renderScale={0.78}
         aria-label="Interactive asteroid belt orbiting a pale planet"
         params={{
-          ink: "#F1F5F9",
-          background: "#0B0E14",
-          center: [0.76, 0.48],
-          size: 0.72,
-          rocks: 1650,
-          rockSize: 0.85,
-          dust: 0.75,
-          haze: 0.58,
-          speed: 0.3,
-          tilt: 20,
+          ink: "#f2f0ea",
+          background: "#000000",
+          center: [0.68, 0.48],
+          size: 0.94,
+          craters: 1,
+          relief: 1,
+          maria: 0.6,
+          spin: 1,
+          lightAngle: 140,
+          lightFront: 0.22,
+          beltInner: 1.22,
+          beltOuter: 2.45,
+          thickness: 0.13,
+          rocks: 0,
+          rockSize: 1,
+          dust: 1,
+          haze: 1,
+          beltShadow: 0.85,
+          speed: 1,
+          tilt: 22,
           roll: 30,
           stipple: "dither",
-          stippleSize: 1.15,
-          grain: 0.08,
-          exposure: 0.82,
-          seed: 11,
+          stippleSize: 1,
+          levels: 4,
+          stars: 1,
+          grain: 1,
+          exposure: 1,
+          seed: 7,
         }}
       />
 
@@ -57,7 +71,7 @@ export function Hero() {
         <div className="relative z-10 grid flex-1 items-center lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
           <div className="pointer-events-none max-w-[650px] pt-10 lg:pt-0">
             <Badge variant="outline" className="mb-6 border-blue-300/20 bg-[#0B0E14]/50 text-blue-100 backdrop-blur">
-              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-success" /> AI VIDEO-TO-MUSIC SCORING
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-success" /> AI VIDEO-TO-MUSIC SCORING <EqualizerBars className="ml-2 text-blue-300" />
             </Badge>
             <h1 data-shatter className="hero-title max-w-[12ch] text-[clamp(3.2rem,8.6vw,7.5rem)] font-semibold leading-[.93] tracking-[-.075em] text-ink">
               Give every cut a pulse.

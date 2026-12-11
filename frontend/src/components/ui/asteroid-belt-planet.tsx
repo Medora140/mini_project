@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import * as THREE from "three"
+import { cn } from "@/lib/utils"
 
 /**
  * Asteroid Belt Planet — a pale, cratered planet with a dense, tilted belt of
@@ -24,6 +25,12 @@ import * as THREE from "three"
  */
 
 type Hex = string
+
+function resolveAssetUrl(src: string): string {
+  if (/^(?:https?:|data:|blob:)/i.test(src)) return src
+  const base = (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL || "/"
+  return `${base.replace(/\/$/, "")}/${src.replace(/^\/+/, "")}`
+}
 
 export type StippleMode = "dither" | "halftone" | "none"
 
@@ -106,6 +113,8 @@ export type AsteroidBeltPlanetProps = {
   height?: number | string
   /** Any subset of the parameters, layered over the defaults. */
   params?: Partial<BeltPlanetParams>
+  /** Local or absolute image URLs to render as depth-tested orbiting cover cards. */
+  mediaCards?: ReadonlyArray<{ src: string; alt?: string }>
   /**
    * Pointer play: the camera tilts toward the pointer; grab a rock to drag and
    * throw it; drag empty space to fling the belt round and tip it open.
@@ -876,7 +885,7 @@ type Scene = {
   burstScreen: (pts: number[], hitX: number, hitY: number, w: number, h: number) => void
 }
 
-function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRef: { current: BeltPlanetParams }): Scene {
+function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRef: { current: BeltPlanetParams }, mediaCards: ReadonlyArray<{ src: string; alt?: string }> = []): Scene {
   const disposables: { dispose: () => void }[] = []
   const keep = <T extends { dispose: () => void }>(x: T) => {
     disposables.push(x)
@@ -909,9 +918,12 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400)
 
   // ---- planet surface, baked once ------------------------------------------
+  const supportsHalfFloatTarget = renderer.capabilities.isWebGL2
+    ? renderer.extensions.has("EXT_color_buffer_float")
+    : renderer.extensions.has("EXT_color_buffer_half_float")
   const bakeTarget = keep(
     new THREE.WebGLRenderTarget(BAKE_W, BAKE_H, {
-      type: THREE.HalfFloatType,
+      type: supportsHalfFloatTarget ? THREE.HalfFloatType : THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       wrapS: THREE.RepeatWrapping,
@@ -964,6 +976,72 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
   // ---- belt frame -------------------------------------------------------------
   const belt = new THREE.Group()
   scene.add(belt)
+
+  // ---- image cover cards -------------------------------------------------------
+  // Keep the artwork in the same 3D scene as the planet so the depth buffer
+  // naturally hides cards on the far side of the globe.
+  type OrbitCard = { group: THREE.Group; radius: number; phase: number; y: number }
+  const orbitCards: OrbitCard[] = []
+  const textureLoader = new THREE.TextureLoader()
+  const roundedRectangle = (width: number, height: number, radius: number) => {
+    const x = -width / 2
+    const y = -height / 2
+    const r = Math.min(radius, width / 2, height / 2)
+    const shape = new THREE.Shape()
+    shape.moveTo(x + r, y)
+    shape.lineTo(x + width - r, y)
+    shape.quadraticCurveTo(x + width, y, x + width, y + r)
+    shape.lineTo(x + width, y + height - r)
+    shape.quadraticCurveTo(x + width, y + height, x + width - r, y + height)
+    shape.lineTo(x + r, y + height)
+    shape.quadraticCurveTo(x, y + height, x, y + height - r)
+    shape.lineTo(x, y + r)
+    shape.quadraticCurveTo(x, y, x + r, y)
+    return new THREE.ShapeGeometry(shape, 6)
+  }
+  mediaCards.forEach((card, index) => {
+    const count = Math.max(1, mediaCards.length)
+    const radiusSeed = (index * 7) % count
+    const radius = THREE.MathUtils.lerp(P.beltInner + 0.02, P.beltOuter - 0.04, radiusSeed / Math.max(count - 1, 1))
+    const width = 0.72 + (index % 3) * 0.055
+    const height = width * 9 / 16
+    const border = 0.032
+    const phase = index * 2.399963229728653
+    const group = new THREE.Group()
+    group.userData.mediaAlt = card.alt ?? "Orbiting video scoring artwork"
+
+    const frameGeo = keep(roundedRectangle(width, height, 0.055))
+    const frameMat = keep(new THREE.MeshBasicMaterial({ color: 0x121721, side: THREE.DoubleSide, depthTest: true, depthWrite: true }))
+    const frame = new THREE.Mesh(frameGeo, frameMat)
+    frame.position.z = 0
+    group.add(frame)
+
+    const texture = keep(textureLoader.load(resolveAssetUrl(card.src), undefined, undefined, (error) => {
+      console.warn(`Could not load hero artwork: ${card.src}`, error)
+    }))
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
+    texture.generateMipmaps = true
+    texture.minFilter = THREE.LinearMipmapLinearFilter
+    texture.magFilter = THREE.LinearFilter
+
+    const artGeo = keep(new THREE.PlaneGeometry(width - border * 2, height - border * 2))
+    const artMat = keep(new THREE.MeshBasicMaterial({
+      map: texture,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: true,
+      toneMapped: false,
+    }))
+    const art = new THREE.Mesh(artGeo, artMat)
+    art.position.z = 0.004
+    group.add(art)
+
+    const y = (rand() - 0.5) * P.thickness * 2.2
+    group.position.set(Math.cos(phase) * radius, y, -Math.sin(phase) * radius)
+    belt.add(group)
+    orbitCards.push({ group, radius, phase, y })
+  })
 
   // ---- rocks ------------------------------------------------------------------
   type Rock = { r: number; ph: number; y: number; s: number }
@@ -1120,7 +1198,9 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
   }
 
   // ---- post ----------------------------------------------------------------------
-  const sceneTarget = keep(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }))
+  // Unsigned byte + no MSAA works on older Chromium/Windows WebGL drivers.
+  // Textured hero cards bypass the monochrome post pass below to stay crisp.
+  const sceneTarget = keep(new THREE.WebGLRenderTarget(4, 4, { type: THREE.UnsignedByteType, samples: 0 }))
   const postMat = keep(
     new THREE.ShaderMaterial({
       uniforms: {
@@ -1498,7 +1578,7 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
     const sceneScale = (Math.min(dpr, 1.5) / dpr) * quality
     const sw = Math.max(1, Math.round(width * sceneScale))
     const sh = Math.max(1, Math.round(height * sceneScale))
-    if (sceneTarget.width !== sw || sceneTarget.height !== sh) sceneTarget.setSize(sw, sh)
+    if (mediaCards.length === 0 && (sceneTarget.width !== sw || sceneTarget.height !== sh)) sceneTarget.setSize(sw, sh)
 
     // Light from lightAngle on screen, a little in front.
     const la = (p.lightAngle * Math.PI) / 180
@@ -1536,6 +1616,21 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
     camera.projectionMatrix.elements[8] = -(cx - 0.5) * 2
     camera.projectionMatrix.elements[9] = -(0.5 - cy) * 2
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+
+    orbitCards.forEach((card) => {
+      const omega = ORBIT_K / Math.sqrt(Math.max(card.radius, 0.01) ** 3)
+      const angle = card.phase + time * p.speed * omega
+      card.group.position.set(Math.cos(angle) * card.radius, card.y, -Math.sin(angle) * card.radius)
+      card.group.lookAt(camera.position)
+    })
+
+    if (mediaCards.length > 0) {
+      renderer.setRenderTarget(null)
+      renderer.setClearColor(new THREE.Color(p.background), 1)
+      renderer.clear()
+      renderer.render(scene, camera)
+      return
+    }
 
     renderer.setRenderTarget(sceneTarget)
     renderer.setClearColor(0x000000, 1)
@@ -1579,6 +1674,7 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
 export default function AsteroidBeltPlanet({
   height = "100svh",
   params,
+  mediaCards = [],
   interactive = true,
   shatter = true,
   reform = 9000,
@@ -1629,7 +1725,7 @@ export default function AsteroidBeltPlanet({
     }
     renderer.setPixelRatio(1)
     renderer.autoClear = true
-    const built = buildScene(renderer, paramsRef.current, paramsRef)
+    const built = buildScene(renderer, paramsRef.current, paramsRef, mediaCards)
     const still = fixedTime !== undefined || reduced
 
     // ---- sizing, from the element rather than the window -----------------------
@@ -1640,8 +1736,9 @@ export default function AsteroidBeltPlanet({
     let cssW = 1
     let cssH = 1
     const resize = () => {
-      cssW = Math.max(1, canvas.clientWidth)
-      cssH = Math.max(1, canvas.clientHeight)
+      const rect = root.getBoundingClientRect()
+      cssW = Math.max(1, canvas.clientWidth || rect.width)
+      cssH = Math.max(1, canvas.clientHeight || rect.height)
       dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.max(0.25, renderScale)
       width = Math.max(1, Math.floor(canvas.clientWidth * dpr))
       height = Math.max(1, Math.floor(canvas.clientHeight * dpr))
@@ -1665,6 +1762,10 @@ export default function AsteroidBeltPlanet({
     const draw = () => {
       built.render({ time: timeRef.current ?? time, width, height, dpr, par, quality, tiltOffset })
     }
+    const firstLayoutFrame = requestAnimationFrame(() => {
+      resize()
+      if (still) draw()
+    })
     repaintRef.current = () => {
       if (still) draw()
     }
@@ -1819,6 +1920,7 @@ export default function AsteroidBeltPlanet({
 
     return () => {
       cancelAnimationFrame(raf)
+      cancelAnimationFrame(firstLayoutFrame)
       repaintRef.current = () => {}
       observer.disconnect()
       io.disconnect()
@@ -1836,7 +1938,7 @@ export default function AsteroidBeltPlanet({
       renderer.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [interactive, shatter, reform, reduced, renderScale, generation, key, fixedTime === undefined])
+  }, [interactive, shatter, reform, reduced, renderScale, generation, key, fixedTime === undefined, mediaCards])
 
   const [ir, ig, ib] = hexToRgb(P.ink).map((v) => Math.round(v * 255))
   const cssHeight = typeof height === "number" ? height + "px" : height
@@ -1844,21 +1946,45 @@ export default function AsteroidBeltPlanet({
   return (
     <section
       ref={rootRef}
-      className={"relative isolate w-full overflow-hidden " + className}
+      className={cn("relative isolate w-full overflow-hidden", className)}
       style={{ height: cssHeight, backgroundColor: P.background, color: P.ink, cursor: interactive && !reduced ? "grab" : undefined, touchAction: interactive ? "pan-y" : undefined, userSelect: interactive && !reduced ? "none" : undefined }}
       aria-label={ariaLabel}
     >
       {failed ? (
-        // No WebGL: a still sketch of the same composition beats a black box.
+        // No WebGL: preserve the planet/card composition as a lightweight still.
         <div
           aria-hidden="true"
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(circle at " + (P.center[0] * 100 - 3) + "% " + (P.center[1] * 100 - 5) + "%, rgba(" + ir + "," + ig + "," + ib + ",.85), rgba(" + ir + "," + ig + "," + ib + ",.25) 14%, transparent 15%)," +
-              "radial-gradient(34% 9% at " + P.center[0] * 100 + "% " + P.center[1] * 100 + "%, rgba(" + ir + "," + ig + "," + ib + ",.28), transparent 70%)",
-          }}
-        />
+          className="absolute inset-0 overflow-hidden"
+        >
+          <div
+            className="hero-fallback-orbit"
+            style={{ left: `${P.center[0] * 100}%`, top: `${P.center[1] * 100}%` }}
+          />
+          <div
+            className="hero-fallback-planet"
+            style={{
+              left: `${P.center[0] * 100}%`,
+              top: `${P.center[1] * 100}%`,
+              background: `radial-gradient(circle at 34% 30%, rgba(${ir},${ig},${ib},.95), rgba(${ir},${ig},${ib},.55) 35%, rgba(60,68,86,.85) 72%, #07090e 100%)`,
+            }}
+          />
+          {mediaCards.map((card, index) => {
+            const angle = (index / Math.max(mediaCards.length, 1)) * Math.PI * 2
+            const rx = 36
+            const ry = 20
+            return <img
+              key={card.src}
+              src={resolveAssetUrl(card.src)}
+              alt=""
+              className="hero-fallback-card"
+              style={{
+                left: `${P.center[0] * 100 + Math.cos(angle) * rx}%`,
+                top: `${P.center[1] * 100 + Math.sin(angle) * ry}%`,
+                transform: `translate(-50%, -50%) rotate(${Math.sin(angle) * -10}deg)`,
+              }}
+            />
+          })}
+        </div>
       ) : (
         <canvas
           ref={canvasRef}

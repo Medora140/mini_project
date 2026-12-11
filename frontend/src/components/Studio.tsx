@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
+import { EqualizerBars } from "@/components/ui/equalizer"
 import { ChapterTimeline, Metric, SettingSlider, TrackRecommendation } from "@/components/StudioBlocks"
 import { api } from "@/lib/api"
 import { formatNumber, formatTime } from "@/lib/utils"
@@ -81,7 +82,7 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
   return (
     <section id="studio" className="page-shell section-space scroll-mt-8">
       <div className="mb-8 flex flex-col justify-between gap-5 sm:mb-10 sm:flex-row sm:items-end">
-        <div className="max-w-2xl"><Badge variant="secondary" className="mb-4"><span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-success" /> WORKSPACE · LOCAL ENGINE</Badge><p className="eyebrow">Video studio</p><h2 className="mt-3 text-3xl font-semibold tracking-[-.05em] text-ink sm:text-4xl">Build the soundtrack.</h2></div>
+        <div className="max-w-2xl"><Badge variant="secondary" className="mb-4"><span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-success" /> WORKSPACE · LOCAL ENGINE <EqualizerBars className="ml-2 text-blue-300" /></Badge><p className="eyebrow">Video studio</p><h2 className="mt-3 text-3xl font-semibold tracking-[-.05em] text-ink sm:text-4xl">Build the soundtrack.</h2></div>
         <p className="max-w-md text-sm leading-6 text-secondary">Analyze a cut, shape a global score or chapter timeline, then render a mastered video you can review and download.</p>
       </div>
       {error && <div role="alert" className="mb-5 flex items-start gap-3 rounded-xl border border-red-400/25 bg-red-500/[.08] p-4 text-sm text-red-200"><CircleAlert size={17} className="mt-0.5 shrink-0" />{error}</div>}

@@ -1,9 +1,11 @@
-import { AudioLines, Check, Clock3, FileVideo2, Gauge } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AudioLines, Check, Clock3, FileVideo2, Gauge, Pause, Play } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { EqualizerBars } from "@/components/ui/equalizer"
 import { Slider } from "@/components/ui/slider"
 import { api } from "@/lib/api"
-import { formatNumber, formatTime } from "@/lib/utils"
+import { formatNumber, formatTime, toCamelotKey } from "@/lib/utils"
 import type { Chapter, SoundtrackMode, Track } from "@/types"
 
 export function Metric({ label, value, detail, kind }: { label: string; value: string; detail: string; kind: "time" | "speech" | "chapters" | "pace" }) {
@@ -63,18 +65,90 @@ export function ChapterTimeline({ chapters, duration, activeChapter, mode, track
   )
 }
 
+function TrackPreview({ track }: { track: Track }) {
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const [playing, setPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [unavailable, setUnavailable] = useState(false)
+
+  useEffect(() => () => audioRef.current?.pause(), [])
+
+  async function togglePlayback() {
+    const audio = audioRef.current
+    if (!audio || unavailable) return
+    if (audio.paused) {
+      document.querySelectorAll<HTMLAudioElement>("audio[data-track-preview]").forEach((other) => {
+        if (other !== audio) other.pause()
+      })
+      try { await audio.play() }
+      catch { setUnavailable(true) }
+    } else audio.pause()
+  }
+
+  function seek(value: number) {
+    const audio = audioRef.current
+    if (!audio) return
+    audio.currentTime = value
+    setCurrentTime(value)
+  }
+
+  return <div className="mt-3 rounded-xl border border-border/80 bg-panel/85 p-3">
+    <audio
+      ref={audioRef}
+      data-track-preview
+      src={api.audioUrl(track.track_id)}
+      preload="metadata"
+      className="sr-only"
+      onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+      onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+      onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+      onPlay={() => setPlaying(true)}
+      onPause={() => setPlaying(false)}
+      onEnded={() => { setPlaying(false); setCurrentTime(0) }}
+      onError={() => setUnavailable(true)}
+      aria-label={`Audio preview for ${track.title}`}
+    />
+    <div className="flex items-center gap-3">
+      <span className={`vinyl-disc h-9 w-9 shrink-0 text-slate-400 ${playing ? "is-playing" : ""}`} aria-hidden="true"><span className="h-[3px] w-[3px] rounded-full bg-blue-100" /></span>
+      <button type="button" onClick={togglePlayback} disabled={unavailable} aria-label={`${playing ? "Pause" : "Play"} ${track.title}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-blue-300/20 bg-blue-300/10 text-blue-200 transition hover:bg-blue-300/20 disabled:cursor-not-allowed disabled:opacity-40">
+        {playing ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+      </button>
+      <input
+        className="range-input h-1 min-w-0 flex-1 cursor-pointer"
+        type="range"
+        min={0}
+        max={Math.max(duration, 0.1)}
+        step={0.1}
+        value={Math.min(currentTime, duration || 0)}
+        onChange={(event) => seek(Number(event.currentTarget.value))}
+        disabled={!duration || unavailable}
+        aria-label={`Seek ${track.title} preview`}
+      />
+      <span className="min-w-[66px] text-right font-mono text-[9px] tabular-nums text-muted">{formatTime(currentTime)} / {formatTime(duration)}</span>
+      <EqualizerBars active={playing} className="hidden text-blue-300 sm:inline-flex" />
+    </div>
+    {unavailable && <p className="mt-2 text-[9px] text-amber-200">Preview audio is unavailable from the local catalog.</p>}
+  </div>
+}
+
 export function TrackRecommendation({ track, selected, onSelect }: { track: Track; selected: boolean; onSelect: () => void }) {
   return (
     <article className={`track-card rounded-xl border p-4 ${selected ? "is-selected" : "border-border bg-control/45"}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <button type="button" onClick={onSelect} aria-pressed={selected} className="flex min-w-0 flex-1 items-start gap-3 text-left">
           <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg border font-mono text-xs ${selected ? "border-accent/45 bg-accent text-white" : "border-border bg-panel text-secondary"}`}>{selected ? <Check size={15} /> : String(track.rank).padStart(2, "0")}</span>
-          <span className="min-w-0"><span className="block truncate text-sm font-semibold text-ink">{track.title}</span><span className="mt-1 block font-mono text-[10px] text-secondary">{formatNumber(track.bpm, 1)} BPM <span className="px-1 text-border">·</span> {track.key || "Key unknown"}</span></span>
+          <span className="min-w-0"><span className="block truncate text-sm font-semibold text-ink">{track.title}</span></span>
         </button>
         <Badge variant={selected ? "default" : "secondary"}>MATCH {formatNumber(Number(track.score) * 100, 0)}%</Badge>
       </div>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        <span className="rounded-md border border-blue-300/20 bg-blue-300/[.06] px-2 py-1 font-mono text-[9px] text-blue-100">{formatNumber(track.bpm, 1)} BPM</span>
+        <span className="rounded-md border border-violet-300/20 bg-violet-300/[.06] px-2 py-1 font-mono text-[9px] text-violet-100">CAMELOT {toCamelotKey(track.key)}</span>
+        {track.key && toCamelotKey(track.key) !== track.key && <span className="rounded-md border border-border bg-panel/70 px-2 py-1 text-[9px] text-muted">{track.key}</span>}
+      </div>
       <div className="mt-3 flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[9px] uppercase tracking-[.12em] text-muted">Tags</span>{(track.top_tags ?? []).slice(0, 4).map((tag) => <span key={tag} className="rounded-md border border-border bg-panel/70 px-2 py-1 text-[9px] text-secondary">{tag.replaceAll("_", " ")}</span>)}{track.vocal_ratio !== undefined && <span className="ml-auto text-[9px] text-muted">Vocals {formatNumber(track.vocal_ratio * 100, 0)}%</span>}</div>
-      <div className="mt-3 border-t border-border/70 pt-3"><audio className="audio-preview" controls preload="none" src={api.audioUrl(track.track_id)} aria-label={`Preview ${track.title}`} /></div>
+      <TrackPreview track={track} />
     </article>
   )
 }

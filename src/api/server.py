@@ -104,11 +104,11 @@ app.add_middleware(
 )
 
 
-if (PROJECT_ROOT / "frontend" / "public" / "assets").is_dir():
+if (PROJECT_ROOT / "frontend" / "public" / "images").is_dir():
     app.mount(
-        "/assets",
-        StaticFiles(directory=str(PROJECT_ROOT / "frontend" / "public" / "assets")),
-        name="showcase-assets",
+        "/images",
+        StaticFiles(directory=str(PROJECT_ROOT / "frontend" / "public" / "images")),
+        name="hero-media",
     )
 
 

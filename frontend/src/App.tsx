@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { AudioWaveform, MoveUpRight } from "lucide-react"
 import { Hero } from "@/components/Hero"
 import { HowItWorks } from "@/components/HowItWorks"
-import { ImageShowcase } from "@/components/ImageShowcase"
 import { Studio } from "@/components/Studio"
 import { api, waitForJob } from "@/lib/api"
 import type { MixSettings, SoundtrackMode, StudioSession } from "@/types"
@@ -142,7 +141,6 @@ export default function App() {
           onGenerate={handleGenerate}
           onExport={handleExport}
         />
-        <ImageShowcase />
       </main>
       <footer className="border-t border-border bg-[#090C11]">
         <div className="page-shell flex flex-col gap-5 py-7 sm:flex-row sm:items-center sm:justify-between">
