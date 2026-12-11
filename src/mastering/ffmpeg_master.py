@@ -285,6 +285,10 @@ def render_mastered_video(
     target_lufs = float(plan["target_lufs"])
     total_samples = max(1, int(round(float(plan["video_duration_sec"]) * sr)))
     replace_audio = bool(plan.get("replace_original_audio", False))
+    mix_options = plan.get("mix_options", {})
+    bgm_gain_db = float(mix_options.get("bgm_gain_db", 0.0))
+    speech_ducking = bool(mix_options.get("speech_ducking", True))
+    speech_duck_strength = float(mix_options.get("speech_duck_strength", 1.0))
 
     # 1. Render segments & stitch transitions
     if not segments:
@@ -323,8 +327,9 @@ def render_mastered_video(
     if retain_original and pre_duck_lufs is not None:
         # Set bed level relative to the original program before adaptive attenuation.
         bed_gain = float(np.clip(target_lufs - pre_duck_lufs, -24.0, 24.0))
-        bgm *= 10.0 ** (bed_gain / 20.0)
-        pre_duck_lufs += bed_gain
+        total_bed_gain = bed_gain + bgm_gain_db
+        bgm *= 10.0 ** (total_bed_gain / 20.0)
+        pre_duck_lufs += total_bed_gain
 
     hop = max(1, round(sr * 0.01))
     blocks = (total_samples + hop - 1) // hop
@@ -332,7 +337,9 @@ def render_mastered_video(
     duck = np.zeros(blocks, dtype=np.float32)
     if retain_original:
         program = _decode_foreground(video_path, sr, total_samples)
-        duck = _foreground_reduction_db(program, sr, plan.get("speech_intervals", []), m_cfg)
+        if speech_ducking:
+            duck = _foreground_reduction_db(program, sr, plan.get("speech_intervals", []), m_cfg)
+            duck *= speech_duck_strength
         _apply_gain_curve(bgm, sr, np.maximum(suspense, duck))
         program += bgm
     else:
@@ -396,6 +403,9 @@ def render_mastered_video(
         "suspense_accent_seconds": round(float(np.count_nonzero(suspense >= 1.0)) * hop / sr, 2),
         "has_original_audio": retain_original,
         "replace_original_audio": replace_audio,
+        "bgm_gain_db": bgm_gain_db,
+        "speech_ducking_enabled": speech_ducking and retain_original,
+        "speech_duck_strength": speech_duck_strength,
         "transitions": transitions,
         "mastering_latency_ms": elapsed_ms,
     }

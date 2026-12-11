@@ -1,0 +1,92 @@
+import { ArrowDownRight, AudioWaveform, ArrowUpRight, Clapperboard, Sparkles } from "lucide-react"
+import AsteroidBeltPlanet from "@/components/ui/asteroid-belt-planet"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+
+export function Hero() {
+  return (
+    <header className="relative isolate min-h-[690px] overflow-hidden border-b border-border/80 lg:min-h-[760px]">
+      <div className="studio-grid pointer-events-none absolute inset-0 -z-10 bg-studio-grid opacity-45" />
+      <AsteroidBeltPlanet
+        className="absolute inset-0 z-0"
+        height="100%"
+        interactive
+        shatter
+        reform={2600}
+        renderScale={0.78}
+        aria-label="Interactive asteroid belt orbiting a pale planet"
+        params={{
+          ink: "#F1F5F9",
+          background: "#0B0E14",
+          center: [0.76, 0.48],
+          size: 0.72,
+          rocks: 1650,
+          rockSize: 0.85,
+          dust: 0.75,
+          haze: 0.58,
+          speed: 0.3,
+          tilt: 20,
+          roll: 30,
+          stipple: "dither",
+          stippleSize: 1.15,
+          grain: 0.08,
+          exposure: 0.82,
+          seed: 11,
+        }}
+      />
+
+      <div className="relative z-10 mx-auto flex min-h-[690px] max-w-[1440px] flex-col px-4 pb-14 pt-5 sm:px-6 sm:pb-16 sm:pt-7 lg:min-h-[760px] lg:px-9">
+        <nav className="pointer-events-auto relative z-20 flex items-center justify-between">
+          <a href="#top" className="flex items-center gap-3 no-underline" aria-label="Video BGM Engine home">
+            <span className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/[.06] text-blue-300 shadow-glow backdrop-blur">
+              <AudioWaveform size={19} strokeWidth={1.8} />
+            </span>
+            <span>
+              <span className="block text-[11px] font-bold uppercase tracking-[.16em] text-ink">Video BGM Engine</span>
+              <span className="mt-1 block text-[10px] tracking-[.04em] text-secondary">Local-first scoring studio</span>
+            </span>
+          </a>
+          <div className="flex items-center gap-3">
+            <a className="hidden text-xs font-medium text-secondary transition hover:text-ink sm:inline" href="#workflow">How it works</a>
+            <Button asChild size="sm" className="pointer-events-auto">
+              <a href="#studio">Open the studio <ArrowUpRight size={14} /></a>
+            </Button>
+          </div>
+        </nav>
+
+        <div className="relative z-10 grid flex-1 items-center lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
+          <div className="pointer-events-none max-w-[650px] pt-10 lg:pt-0">
+            <Badge variant="outline" className="mb-6 border-blue-300/20 bg-[#0B0E14]/50 text-blue-100 backdrop-blur">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-success" /> AI VIDEO-TO-MUSIC SCORING
+            </Badge>
+            <h1 data-shatter className="hero-title max-w-[12ch] text-[clamp(3.2rem,8.6vw,7.5rem)] font-semibold leading-[.93] tracking-[-.075em] text-ink">
+              Give every cut a pulse.
+            </h1>
+            <p className="mt-6 max-w-[490px] text-base leading-7 text-slate-300/90 sm:text-lg sm:leading-8">
+              Scene-aware music, shaped around the motion, mood and voice in your video. From the first frame to a finished master.
+            </p>
+            <div className="pointer-events-auto mt-8 flex flex-wrap items-center gap-3">
+              <Button asChild size="lg">
+                <a href="#studio">Score a video <ArrowDownRight size={17} /></a>
+              </Button>
+              <a href="#workflow" className="inline-flex h-12 items-center gap-2 rounded-xl border border-white/10 bg-white/[.04] px-4 text-sm font-medium text-ink backdrop-blur transition hover:bg-white/[.08]">
+                <Clapperboard size={16} className="text-secondary" /> See the workflow
+              </a>
+            </div>
+            <div className="mt-9 flex flex-wrap gap-2">
+              <Badge variant="outline" className="border-white/10 bg-[#0B0E14]/35 text-slate-300"><Sparkles size={11} className="mr-1.5 text-blue-300" /> Scene-aware</Badge>
+              <Badge variant="outline" className="border-white/10 bg-[#0B0E14]/35 text-slate-300">Beat-locked</Badge>
+              <Badge variant="outline" className="border-white/10 bg-[#0B0E14]/35 text-slate-300">Speech-aware master</Badge>
+            </div>
+          </div>
+          <div className="hidden lg:block" aria-hidden="true" />
+        </div>
+
+        <div className="relative z-10 flex items-end justify-between border-t border-white/10 pt-4 text-[10px] uppercase tracking-[.17em] text-slate-400">
+          <span>Audio follows the edit</span>
+          <span className="hidden sm:inline">Explore the studio <ArrowDownRight size={13} className="ml-1 inline" /></span>
+        </div>
+      </div>
+    </header>
+  )
+}

@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #F1F5F9;
+  background: #0B0E14;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --bg-canvas: #0B0E14;
+  --bg-panel: #121721;
+  --bg-control: #1A212F;
+  --border-subtle: #263042;
+  --accent-primary: #3B82F6;
+  --accent-muted: #1E3A5F;
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --status-speech: #D97706;
+  --status-success: #10B981;
+  --status-error: #EF4444;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; background: var(--bg-canvas); }
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background:
+    radial-gradient(70rem 34rem at 78% -10%, rgba(37, 70, 122, .13), transparent 68%),
+    radial-gradient(44rem 32rem at -12% 52%, rgba(15, 51, 89, .1), transparent 70%),
+    var(--bg-canvas);
+  color: var(--text-primary);
+}
+button, input, textarea, select { font: inherit; }
+button { color: inherit; }
+::selection { background: rgba(59,130,246,.38); color: white; }
+:focus-visible { outline: 2px solid #60A5FA; outline-offset: 3px; }
+
+@layer components {
+  .page-shell { @apply mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-9; }
+  .section-space { @apply py-16 sm:py-20 lg:py-24; }
+  .panel { @apply rounded-2xl border border-border bg-panel shadow-panel; }
+  .panel-soft { @apply rounded-xl border border-border bg-control/65; }
+  .eyebrow { @apply text-[10px] font-bold uppercase tracking-[.2em] text-muted; }
+  .field-label { @apply mb-2 block text-[11px] font-semibold uppercase tracking-[.12em] text-secondary; }
+  .mono-value { @apply font-mono tabular-nums tracking-tight; }
+  .section-rule { @apply border-t border-border/80; }
+}
+
+.hero-shell {
+  background:
+    radial-gradient(ellipse at 74% 40%, rgba(37, 76, 133, .18), transparent 42%),
+    linear-gradient(135deg, #121721 0%, #0F1729 62%, #0B0E14 100%);
+}
+.hero-shell::after {
+  position: absolute; inset: 0; content: ""; pointer-events: none;
+  background: linear-gradient(90deg, rgba(11,14,20,.96) 0%, rgba(11,14,20,.84) 28%, rgba(11,14,20,.18) 64%, rgba(11,14,20,.1) 100%);
+}
+.hero-title { text-wrap: balance; }
+.studio-grid {
+  background-size: 42px 42px;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,.8), transparent 84%);
+}
+.dropzone {
+  background: linear-gradient(135deg, rgba(26,33,47,.8), rgba(18,23,33,.86));
+  transition: border-color .2s ease, background .2s ease, transform .2s ease;
+}
+.dropzone.is-dragging { border-color: #60A5FA; background: rgba(30,58,95,.45); transform: scale(.995); }
+.metric-tile { background: linear-gradient(145deg, rgba(26,33,47,.92), rgba(21,27,39,.78)); }
+.track-card { transition: transform .2s ease, border-color .2s ease, background .2s ease; }
+.track-card:hover { transform: translateY(-2px); border-color: rgba(96,165,250,.55); }
+.track-card.is-selected { border-color: #3B82F6; background: linear-gradient(145deg, rgba(30,58,95,.44), rgba(18,23,33,.88)); box-shadow: 0 0 0 1px rgba(59,130,246,.18), 0 12px 30px rgba(0,0,0,.16); }
+.timeline-segment { transition: opacity .2s ease, border-color .2s ease; }
+.timeline-segment.is-active { border-color: rgba(96,165,250,.82); box-shadow: inset 0 0 0 1px rgba(59,130,246,.18); }
+.gallery-image { transition: transform .6s cubic-bezier(.2,.8,.2,1), filter .3s ease; }
+.gallery-card:hover .gallery-image { transform: scale(1.045); filter: saturate(1.1); }
+.range-input { accent-color: #3B82F6; }
+.audio-preview { width: 100%; height: 38px; filter: invert(.88) hue-rotate(180deg) saturate(.75); opacity: .92; }
+.pulse-dot { animation: pulse 1.8s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .55; box-shadow: 0 0 0 0 rgba(59,130,246,.36); } 50% { opacity: 1; box-shadow: 0 0 0 6px rgba(59,130,246,0); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

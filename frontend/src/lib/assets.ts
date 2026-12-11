@@ -1,0 +1,18 @@
+export const showcaseImages = [
+  { src: "/assets/01-studio-overview.png", title: "The scoring studio", alt: "A video editor reviewing a dark video-to-music scoring interface" },
+  { src: "/assets/02-scene-review.png", title: "Frame by frame", alt: "A creator reviewing a multi-scene cut on a large monitor" },
+  { src: "/assets/03-chapter-timeline.png", title: "Chapter-aware music", alt: "A colorful chapter-based video and soundtrack timeline" },
+  { src: "/assets/04-audio-mixing.png", title: "Mix with intention", alt: "An audio producer shaping a soundtrack mix at a studio desk" },
+  { src: "/assets/05-waveform-design.png", title: "A pulse for every scene", alt: "A sound designer listening to a luminous audio waveform" },
+  { src: "/assets/06-dialogue-mixing.png", title: "Room for dialogue", alt: "A mixer balancing dialogue against a waveform in a studio" },
+  { src: "/assets/07-film-review.png", title: "Story-aware scoring", alt: "A film scene reviewed with music and dialogue tracks" },
+  { src: "/assets/08-color-analysis.png", title: "Read the atmosphere", alt: "A colorist reviewing a landscape video with tonal controls" },
+  { src: "/assets/09-field-production.png", title: "From field to finish", alt: "A filmmaker editing a coastal outdoor shoot" },
+  { src: "/assets/10-action-scoring.png", title: "Follow the motion", alt: "A cycling scene being scored in a video editing studio" },
+  { src: "/assets/11-multitrack-studio.png", title: "Shape the full timeline", alt: "An editor working with two large multitrack screens" },
+  { src: "/assets/12-mobile-editing.png", title: "Edit wherever the story goes", alt: "A traveler reviewing an edit on a tablet beside a train window" },
+  { src: "/assets/13-sound-design.png", title: "Build from the cue", alt: "A music producer composing with a grid of sound pads" },
+  { src: "/assets/14-cut-timeline.png", title: "Cut to the beat", alt: "A close-up of a video and audio timeline being edited" },
+  { src: "/assets/15-landscape-score.png", title: "Let the scene lead", alt: "A scenic coastal video being reviewed in a sound studio" },
+  { src: "/assets/16-screening-room.png", title: "Hear the whole story", alt: "A director and sound editor reviewing a film together" },
+] as const

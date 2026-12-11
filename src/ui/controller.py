@@ -186,6 +186,7 @@ class EngineController:
         chapter_track_map: dict[int, str],
         output_video_path: Path | str,
         replace_original_audio: bool = True,
+        mastering_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         meta = analysis["metadata"]
         speech = analysis["speech"]
@@ -230,6 +231,7 @@ class EngineController:
             db=self.db,
             cfg=self.cfg,
             replace_original_audio=replace_original_audio,
+            mix_options=mastering_options,
         )
         return render_mastered_video(
             video_path=video_path,

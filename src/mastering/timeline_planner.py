@@ -132,6 +132,7 @@ def build_mastering_plan(
     db: TrackDB,
     cfg: dict[str, Any],
     replace_original_audio: bool = True,
+    mix_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Builds a post-transition, downbeat-snapped mastering plan.
@@ -163,7 +164,28 @@ def build_mastering_plan(
         raise ValueError("The final chapter must end at the video duration.")
     chapter_selections = selections
 
-    m_cfg = cfg["mastering"]
+    m_cfg = dict(cfg["mastering"])
+    requested = dict(mix_options or {})
+
+    def bounded(name: str, default: float, low: float, high: float) -> float:
+        value = float(requested.get(name, default))
+        if not math.isfinite(value) or value < low or value > high:
+            raise ValueError(f"{name} must be between {low:g} and {high:g}.")
+        return value
+
+    controls = {
+        "bgm_gain_db": bounded("bgm_gain_db", 0.0, -12.0, 6.0),
+        "speech_ducking": bool(requested.get("speech_ducking", True)),
+        "speech_duck_strength": bounded("speech_duck_strength", 1.0, 0.0, 1.5),
+        "crossfade_sec": bounded("crossfade_sec", float(m_cfg["crossfade_sec"]), 0.1, 4.0),
+        "clean_fade_sec": bounded("clean_fade_sec", float(m_cfg["clean_fade_sec"]), 0.0, 4.0),
+        "crossfade_max_bpm_diff_pct": bounded(
+            "crossfade_max_bpm_diff_pct", float(m_cfg["crossfade_max_bpm_diff_pct"]), 0.01, 0.5
+        ),
+    }
+    m_cfg["crossfade_sec"] = controls["crossfade_sec"]
+    m_cfg["clean_fade_sec"] = controls["clean_fade_sec"]
+    m_cfg["crossfade_max_bpm_diff_pct"] = controls["crossfade_max_bpm_diff_pct"]
     atempo_min = float(m_cfg["atempo_min"])
     atempo_max = float(m_cfg["atempo_max"])
     micro_fade_sec = float(m_cfg["micro_fade_ms"]) / 1000.0
@@ -271,6 +293,8 @@ def build_mastering_plan(
     target_lufs = float(
         m_cfg["target_lufs_dialogue"] if use_dialogue_target else m_cfg["target_lufs_solo"]
     )
+    if not keep_original:
+        target_lufs += controls["bgm_gain_db"]
 
     return {
         "video_duration_sec": round(float(video_duration_sec), 4),
@@ -282,4 +306,5 @@ def build_mastering_plan(
         "suspense_events": suspense_events,
         "segments": segments,
         "transitions": transitions,
+        "mix_options": controls,
     }
