@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react"
-import { Activity, ArrowRight, Check, ChevronRight, CircleAlert, Clock3, Download, FileAudio2, FileVideo2, LoaderCircle, Music2, RotateCcw, Sparkles, Volume2, WandSparkles } from "lucide-react"
+import { Activity, ArrowRight, Check, ChevronRight, CircleAlert, Clock3, Download, FileAudio2, FileVideo2, LoaderCircle, Music2, Sparkles, Volume2, WandSparkles } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -19,20 +19,17 @@ interface StudioProps {
   onUpload: (file: File) => void
   onAnalyze: (useCache: boolean) => void
   onModeChange: (mode: SoundtrackMode) => void
-  onMoodApply: (valence: number, arousal: number) => void
   onChapterSelect: (chapterId: number) => void
   onTrackSelect: (trackId: string, chapterId?: number) => void
   onGenerate: (duration: number, hint: string) => void
   onExport: (filename: string, mix: MixSettings) => void
 }
 
-export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onModeChange, onMoodApply, onChapterSelect, onTrackSelect, onGenerate, onExport }: StudioProps) {
+export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onModeChange, onChapterSelect, onTrackSelect, onGenerate, onExport }: StudioProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const sourceVideoRef = useRef<HTMLVideoElement>(null)
   const [dragging, setDragging] = useState(false)
   const [useCache, setUseCache] = useState(true)
-  const [valence, setValence] = useState(0)
-  const [arousal, setArousal] = useState(0)
   const [prompt, setPrompt] = useState("")
   const [duration, setDuration] = useState(12)
   const [filename, setFilename] = useState("")
@@ -40,11 +37,6 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
     keep_original_audio: false, bgm_gain_db: 0, speech_ducking: true, speech_duck_strength: 1,
     crossfade_sec: 1.5, clean_fade_sec: 0.8, crossfade_max_bpm_diff_pct: 0.12,
   })
-
-  useEffect(() => {
-    setValence(session?.recommendations?.slider_offsets?.valence ?? 0)
-    setArousal(session?.recommendations?.slider_offsets?.arousal ?? 0)
-  }, [session?.recommendations?.slider_offsets?.valence, session?.recommendations?.slider_offsets?.arousal])
 
   useEffect(() => {
     sourceVideoRef.current?.load()
@@ -132,9 +124,6 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
               {session?.mode === "multi_song" && activeChapter && <div className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-border bg-control/45 p-3.5"><div><p className="eyebrow">Chapter {activeChapter.chapter_id + 1} · {formatTime(activeChapter.start_sec)}–{formatTime(activeChapter.end_sec)}</p><p className="mt-1.5 text-xs font-medium capitalize text-ink">{activeChapter.detected_mood}</p></div><span className="shrink-0 font-mono text-[10px] text-secondary">Target {formatNumber(activeChapter.target_bpm, 0)} BPM</span></div>}
               <div className="mt-4 space-y-2.5">{tracks.length ? tracks.map((track) => <TrackRecommendation key={track.track_id} track={track} selected={track.track_id === selectedTrackId} onSelect={() => onTrackSelect(track.track_id, session?.mode === "multi_song" ? activeChapter?.chapter_id : undefined)} />) : <div className="rounded-xl border border-amber-500/20 bg-amber-500/[.06] p-4 text-xs leading-5 text-amber-200">No catalog match is available for this mode. Try the other mode or generate a custom track.</div>}</div>
               {selectedTrack && <div className="mt-4 flex items-center gap-2 rounded-xl border border-accent/25 bg-accent/[.08] px-3.5 py-3 text-xs text-blue-100"><Check size={14} className="shrink-0" /><span className="truncate">Selected: <strong>{selectedTrack.title}</strong></span><span className="ml-auto shrink-0 font-mono text-[10px]">{formatNumber(selectedTrack.bpm, 0)} BPM</span></div>}
-              <div className="mt-5 border-t border-border pt-5"><div className="flex items-center justify-between gap-3"><div><p className="eyebrow">Mood steering</p><p className="mt-1 text-[10px] text-muted">Re-ranks from cached video features.</p></div><Button variant="ghost" size="sm" onClick={() => { setValence(0); setArousal(0); onMoodApply(0, 0) }} disabled={anyBusy}><RotateCcw size={12} /> Reset</Button></div>
-                <div className="mt-4 space-y-4"><SettingSlider label="Valence · dark to uplifting" value={valence} min={-1} max={1} step={0.05} onChange={setValence} ariaLabel="Valence shift" /><SettingSlider label="Arousal · calm to intense" value={arousal} min={-1} max={1} step={0.05} onChange={setArousal} ariaLabel="Arousal shift" /><div className="flex items-center justify-between gap-3"><span className="text-[10px] text-muted">Valence {valence > 0 ? "+" : ""}{formatNumber(valence, 2)} <span className="px-1 text-border">·</span> Arousal {arousal > 0 ? "+" : ""}{formatNumber(arousal, 2)}</span><Button size="sm" variant="secondary" onClick={() => onMoodApply(valence, arousal)} disabled={anyBusy}>Apply shifts <ArrowRight size={12} /></Button></div></div>
-              </div>
             </div>}
           </Card>
 

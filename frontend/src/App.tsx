@@ -99,20 +99,6 @@ export default function App() {
     await runJob((id) => api.analyze(id, useCache), "analysis")
   }
 
-  async function handleMood(valence: number, arousal: number) {
-    if (!sessionRef.current?.analysis) return
-    setError(null)
-    setBusy(true)
-    try {
-      const next = await api.rerank(sessionRef.current.session_id, valence, arousal)
-      receive(next)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Recommendation reranking failed.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function handleMode(mode: SoundtrackMode) {
     const current = sessionRef.current
     if (!current?.recommendations) return
@@ -158,7 +144,6 @@ export default function App() {
           onUpload={handleUpload}
           onAnalyze={handleAnalyze}
           onModeChange={handleMode}
-          onMoodApply={handleMood}
           onChapterSelect={handleChapter}
           onTrackSelect={handleTrack}
           onGenerate={handleGenerate}
