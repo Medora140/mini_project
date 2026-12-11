@@ -4,6 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from src.audio_worker.semantic_tags import classify_track, source_occasion
+from src.common.config import load_config
+from src.retrieval.reranker import LateFusionReranker
 from src.retrieval.searcher import HybridTrackSearcher
 from src.video_engine.cue_selection import choose_visual_context, select_visual_cues
 
@@ -103,3 +105,45 @@ def test_declared_intense_genre_is_penalized_for_a_calm_scene():
     assert HybridTrackSearcher._style_penalty(payload, ["calm"], 0, -.4) == .25
     assert HybridTrackSearcher._style_penalty(payload, ["intense"], 0, .8) == 0
 
+
+
+def test_distinct_visual_evidence_overrides_generic_mood_but_rejects_flat_competition():
+    occasions = ["wedding", "graduation", "corporate_presentation", "party"]
+    raw = dict(zip(occasions, (0.11, 0.08, 0.075, 0.064), strict=True))
+    raw.update(uplifting=0.25, tender=0.16, calm=0.15)
+    detail = dict(zip(occasions, (0.14, 0.10, 0.08, 0.07), strict=True))
+    windows = [
+        {"start_sec": t, "end_sec": t + 5, "all_tag_scores": raw, "detailed_event_scores": detail}
+        for t in (0, 5, 10)
+    ]
+    event, evidence = choose_visual_context(windows, occasions, None)
+    assert event == "wedding" and evidence["corroborated_support"] == 1.0
+    categories = {tag: "occasion" if tag in occasions else "mood" for tag in raw}
+    assert list(select_visual_cues(raw, windows, categories, event)) == ["wedding", "tender"]
+
+    ambiguous_details = dict(zip(occasions, (0.13, 0.128, 0.127, 0.126), strict=True))
+    ambiguous = [{**window, "detailed_event_scores": ambiguous_details} for window in windows]
+    assert choose_visual_context(ambiguous, occasions, None) == (None, None)
+
+
+def test_confirmed_context_controls_projection_and_final_rank_with_sparse_catalog():
+    searcher = _test_searcher()
+    vec, labels = searcher.build_sparse_query_vector(
+        {"birthday": 0.1, "happy": 0.8, "cinematic": 0.7, "christmas": 0.9},
+        occasion_lock="birthday",
+    )
+    assert labels == ["birthday", "happy", "cinematic"]
+    assert vec[0] / (vec[3] + vec[6]) > 2.99
+    assert vec[1] == 0
+
+    cfg = load_config()
+    reranker = LateFusionReranker(cfg)
+    points = [
+        {"track_id": "match", "clap_sim": 0.03, "payload": {"occasion": "birthday", "bpm": 64}},
+        {"track_id": "generic", "clap_sim": 0.95, "payload": {"occasion": None, "bpm": 150}},
+        {"track_id": "conflict", "clap_sim": 0.99, "payload": {"occasion": "christmas", "bpm": 150}},
+    ]
+    ranked = reranker.rerank(points, labels, 150, 0, 0, 0, 3, occasion_lock="birthday")
+    assert [track["track_id"] for track in ranked] == ["match", "generic"]
+    assert ranked[0]["breakdown"]["context_match_bonus"] > 0
+    assert ranked[1]["breakdown"]["context_neutral_penalty"] > 0

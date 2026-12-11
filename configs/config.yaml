@@ -61,7 +61,9 @@ retrieval:
   tier1_bpm_tol: 12.0
   tier2_bpm_tol: 25.0
   min_candidates_before_relax: 15
-  tier3_soft_occasion_boost: 0.25
+  context_query_weight: 0.75
+  context_match_boost: 0.25
+  context_neutral_penalty: 0.18
   mmr_diversity: 0.35
   mmr_top_n: 50
   weights:
@@ -75,15 +77,21 @@ retrieval:
 mastering:
   target_lufs_solo: -16.0
   target_lufs_dialogue: -20.0
+  target_lufs_mix: -16.0
+  max_true_peak_dbtp: -1.5
   atempo_min: 0.97
   atempo_max: 1.03
   micro_fade_ms: 50
   crossfade_sec: 1.5
   crossfade_max_bpm_diff_pct: 0.12
   clean_fade_sec: 0.8
-  duck_db: -14.0
-  duck_attack_ms: 250
-  duck_release_ms: 400
-  suspense_dip_db: -18.0
-  suspense_lowpass_hz: 400
+  duck_min_db: 6.0
+  duck_max_db: 9.0
+  duck_speech_floor_dbfs: -42.0
+  duck_transient_floor_dbfs: -9.0
+  duck_transient_contrast_db: 10.0
+  duck_attack_ms: 35
+  duck_release_ms: 200
+  suspense_dip_db: 3.0
+  suspense_max_lead_sec: 0.60
   suspense_swell_ms: 150

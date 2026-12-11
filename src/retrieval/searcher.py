@@ -92,20 +92,33 @@ class HybridTrackSearcher:
             if tag in self.tag_to_idx and np.isfinite(score) and score > 0
             and (self.tag_categories[tag] != "occasion" or tag in confirmed)
         ]
-        if not valid:
+        if not valid and self.tag_categories.get(occasion_lock) != "occasion":
             neutral = [self.tag_to_idx[tag] for tag in ("calm", "emotional", "cinematic") if tag in self.tag_to_idx]
             vec = np.mean(self.tag_embeddings[neutral], axis=0) if neutral else self.tag_embeddings[0].copy()
             vec /= np.linalg.norm(vec) + 1e-9
             return vec.astype(np.float32), []
 
-        valid.sort(key=lambda x: x[1], reverse=True)
+        valid.sort(key=lambda x: (-x[1], x[0]))
+        context = self.tag_to_idx.get(occasion_lock)
+        if context is not None and self.tag_categories[occasion_lock] == "occasion":
+            context_item = (occasion_lock, 0.0)
+            valid = [item for item in valid if item[0] != occasion_lock]
+            valid = [context_item, *valid]
         top_items = valid[:k]
         top_tags = [t for t, _ in top_items]
         raw = np.array([s for _, s in top_items], dtype=np.float64)
 
-        scaled = (raw - np.max(raw)) / max(temperature, 1e-4)
-        probs = np.exp(scaled)
-        probs /= np.sum(probs) + 1e-12
+        if len(raw) > 1 and top_tags[0] == occasion_lock:
+            context_weight = float(self.ret_cfg.get("context_query_weight", 0.75))
+            support = raw[1:]
+            scaled = (support - support.max()) / max(temperature, 1e-4)
+            probs = np.exp(scaled)
+            probs *= (1.0 - context_weight) / probs.sum()
+            probs = np.r_[context_weight, probs]
+        else:
+            scaled = (raw - raw.max()) / max(temperature, 1e-4)
+            probs = np.exp(scaled)
+            probs /= probs.sum()
 
         indices = [self.tag_to_idx[t] for t in top_tags]
         selected_embeds = self.tag_embeddings[indices]  # (K, 512)
@@ -172,11 +185,18 @@ class HybridTrackSearcher:
 
         total_points = self.vstore.client.count(collection_name=self.vstore.collection_name).count
         effective_min = min(min_hits, max(1, total_points))
-        raw_points = self._run_qdrant_query(
-            query_vec,
-            self._context_filter(occasion_lock) if total_points > 512 else None,
-            limit=max(1, min(total_points, 512)),
-        )
+        if total_points > 512 and occasion_lock:
+            # A large neutral pool must not push matching tracks outside the ANN limit.
+            exact_filter = Filter(must=[
+                FieldCondition(key="occasion", match=MatchValue(value=occasion_lock)),
+            ])
+            raw_points = self._run_qdrant_query(query_vec, exact_filter, limit=512)
+            raw_points += self._run_qdrant_query(query_vec, self._context_filter(None), limit=512)
+        else:
+            raw_points = self._run_qdrant_query(
+                query_vec, self._context_filter(None) if total_points > 512 else None,
+                limit=max(1, min(total_points, 512)),
+            )
         neutral, exact = [], []
         for point in raw_points:
             theme = (point.payload or {}).get("occasion")
@@ -230,15 +250,31 @@ class HybridTrackSearcher:
             corrected = float(point.score) - hubness_penalty(point)
             penalty = self._style_penalty(point.payload or {}, sparse_top_tags, valence, arousal)
             scoped_match = occasion_lock is not None and (point.payload or {}).get("occasion") == occasion_lock
-            relevance = corrected - penalty + (0.12 if scoped_match else 0.0)
-            scored.append((point, corrected, penalty, relevance))
+            adjustment = (
+                float(self.ret_cfg.get("context_match_boost", 0.25)) if scoped_match
+                else -float(self.ret_cfg.get("context_neutral_penalty", 0.18)) if occasion_lock and occasion_lock != FUNERAL
+                else 0.0
+            )
+            scored.append((point, corrected, penalty, corrected - penalty + adjustment))
         scored.sort(key=lambda item: (-item[3], str(item[0].id)))
+        if occasion_lock and occasion_lock != FUNERAL:
+            scored.sort(key=lambda item: (item[0].payload or {}).get("occasion") != occasion_lock)
         scored = scored[:120]
         cand_vecs = np.array([pt.vector for pt, _, _, _ in scored], dtype=np.float32)
         cand_scores = np.array([relevance for _, _, _, relevance in scored], dtype=np.float32)
         mmr_indices = mmr_select(
             query_vec, cand_vecs, cand_scores, top_n=mmr_top_n, diversity=mmr_div
         )
+
+        if occasion_lock and occasion_lock != FUNERAL:
+            # In a sparse thematic pool, MMR can otherwise remove even the last match.
+            exact_indices = [
+                idx for idx, (point, *_) in enumerate(scored)
+                if (point.payload or {}).get("occasion") == occasion_lock
+            ]
+            if 0 < len(exact_indices) < 3:
+                reserved = set(exact_indices)
+                mmr_indices = (exact_indices + [idx for idx in mmr_indices if idx not in reserved])[:mmr_top_n]
 
         candidates = []
         for idx in mmr_indices:

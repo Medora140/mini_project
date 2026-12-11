@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -90,6 +91,7 @@ class _ExportWorker(QThread):
         single_tid: str | None,
         chapter_map: dict[int, str],
         out_path: str,
+        keep_original_audio: bool,
     ):
         super().__init__()
         self.controller = controller
@@ -99,6 +101,7 @@ class _ExportWorker(QThread):
         self.single_tid = single_tid
         self.chapter_map = chapter_map
         self.out_path = out_path
+        self.keep_original_audio = keep_original_audio
 
     def run(self) -> None:
         try:
@@ -109,6 +112,7 @@ class _ExportWorker(QThread):
                 self.single_tid,
                 self.chapter_map,
                 self.out_path,
+                replace_original_audio=not self.keep_original_audio,
             )
             self.finished_ok.emit(res)
         except Exception as exc:
@@ -263,6 +267,9 @@ class MainWindow(QMainWindow):
         # 5. Export Mastered Video
         exp_box = QGroupBox("5. Beat-Locked FFmpeg Export")
         exp_lay = QVBoxLayout(exp_box)
+        self.chk_keep_original = QCheckBox("Keep original audio")
+        self.chk_keep_original.setToolTip("Lower the soundtrack under speech and prominent foreground sounds.")
+        exp_lay.addWidget(self.chk_keep_original)
         self.btn_export = QPushButton("Master & Export Video...")
         self.btn_export.setObjectName("primaryBtn")
         self.btn_export.setEnabled(False)
@@ -564,6 +571,7 @@ class MainWindow(QMainWindow):
             self.selected_single_track_id,
             dict(self.chapter_track_map),
             out_path,
+            self.chk_keep_original.isChecked(),
         )
         worker.finished_ok.connect(self._on_export_done)
         worker.failed.connect(self._on_worker_error)
@@ -571,16 +579,20 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _on_export_done(self, res: dict[str, Any]) -> None:
+        measured = res["program_lufs"]
+        loudness = f"{measured:g} LUFS" if measured is not None else "Loudness unavailable"
+        if res["program_peak_limited"]:
+            loudness += " (true-peak limited)"
         self._set_busy(
             False,
             f"Exported to {Path(res['output_video']).name} "
-            f"(LUFS: {res['measured_pre_duck_lufs']} dB | {res['mastering_latency_ms']:.0f} ms)",
+            f"({loudness} | {res['mastering_latency_ms']:.0f} ms)",
         )
         QMessageBox.information(
             self,
             "Export Complete",
             f"Mastered video saved:\n{res['output_video']}\n\n"
-            f"Pre-duck LUFS: {res['measured_pre_duck_lufs']} (Target {res['target_lufs']})\n"
+            f"Program loudness: {loudness}\n"
             f"Mastering Time: {res['mastering_latency_ms']:.0f} ms",
         )
 

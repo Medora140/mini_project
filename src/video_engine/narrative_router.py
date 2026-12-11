@@ -15,12 +15,8 @@ SUSPENSE_ACTION_TAGS = {
     "eerie",
     "spooky",
     "ominous",
-    "dramatic",
-    "intense",
-    "aggressive",
     "horror_thriller",
     "crime_investigation",
-    "sports_action",
 }
 
 
@@ -44,10 +40,9 @@ def _has_preceding_suspense_context(
         pw = windows[prev_i]
         if cur_start - float(pw["end_sec"]) > lookback_sec:
             break
-        if float(pw.get("arousal", 0.0)) >= 0.25:
-            return True
-        top_tags = set(pw.get("top_tags", {}).keys())
-        if top_tags & SUSPENSE_ACTION_TAGS:
+        top_tags = pw.get("top_tags", {})
+        suspense = max((score for tag, score in top_tags.items() if tag in SUSPENSE_ACTION_TAGS), default=0.0)
+        if suspense >= max(0.07, 0.85 * max(top_tags.values(), default=0.0)):
             return True
     return False
 
@@ -61,8 +56,8 @@ def detect_suspense_holds(
     """
     Post-feature SUSPENSE_HOLD guard:
     Triggers on either (a) sharp motion freeze without a hard scene cut OR
-    (b) cut-to-black blackout, provided the preceding 4s carried high arousal/suspense tags.
-    Also extracts exact dip/reveal timestamps for Phase 5 mastering (-18 dB + lowpass sweep).
+    (b) a blackout, provided the preceding shot carries a strong suspense cue.
+    Only a sampled recovery can create a mastering accent.
     """
     flow_drop_ratio = float(rt_cfg["suspense_flow_drop_ratio"])
     blackout_luma = float(rt_cfg["suspense_blackout_luma"])
@@ -88,31 +83,31 @@ def detect_suspense_holds(
         w_copy = {**w, "suspense_hold": is_hold}
         updated.append(w_copy)
 
-        if is_hold and len(ts_arr) > 0:
-            w_s, w_e = float(w["start_sec"]), float(w["end_sec"])
-            mask = (ts_arr >= w_s) & (ts_arr <= w_e)
-            if np.any(mask):
-                sub_ts = ts_arr[mask]
-                sub_flow = flow_arr[mask]
-                sub_luma = luma_arr[mask]
-                low_mask = (sub_luma <= blackout_luma) | (
-                    sub_flow < max(0.05, flow_drop_ratio * global_mean_flow)
-                )
-                low_idx = np.where(low_mask)[0]
-                if len(low_idx) > 0:
-                    dip_start = float(sub_ts[low_idx[0]])
-                    dip_end = float(sub_ts[low_idx[-1]])
-                    # Look for the first motion/brightness impact right after the dip
-                    after_idx = low_idx[-1] + 1
-                    reveal_sec = float(sub_ts[after_idx]) if after_idx < len(sub_ts) else min(w_e, dip_end + 0.25)
-                    if reveal_sec - dip_start >= 0.35:
-                        suspense_events.append(
-                            {
-                                "start_sec": round(dip_start, 3),
-                                "end_sec": round(dip_end, 3),
-                                "reveal_sec": round(reveal_sec, 3),
-                            }
-                        )
+        if not is_hold or len(ts_arr) == 0:
+            continue
+        lo = int(np.searchsorted(ts_arr, w["start_sec"]))
+        hi = int(np.searchsorted(ts_arr, w["end_sec"]))
+        if hi <= lo:
+            continue
+        low_mask = np.zeros(hi - lo + 1 if hi < len(ts_arr) else hi - lo, dtype=bool)
+        stop = lo + len(low_mask)
+        if blackout_drop:
+            low_mask |= luma_arr[lo:stop] <= blackout_luma
+        if freeze_without_cut:
+            low_mask |= flow_arr[lo:stop] < max(0.05, flow_drop_ratio * global_mean_flow)
+        dips = np.flatnonzero(low_mask[:-1] & ~low_mask[1:])
+        for tail in dips:
+            head = tail
+            while head > 0 and low_mask[head - 1]:
+                head -= 1
+            start_sec = float(ts_arr[lo + head])
+            reveal_sec = float(ts_arr[lo + tail + 1])
+            if reveal_sec - start_sec >= 0.35:
+                suspense_events.append({
+                    "start_sec": round(start_sec, 3),
+                    "end_sec": round(float(ts_arr[lo + tail]), 3),
+                    "reveal_sec": round(reveal_sec, 3),
+                })
 
     return updated, suspense_events
 

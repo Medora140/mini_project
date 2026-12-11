@@ -224,7 +224,7 @@ class EngineController:
             video_duration_sec=float(meta["duration_sec"]),
             has_audio=bool(meta["has_audio"]),
             speech_ratio=float(speech.get("speech_ratio", 0.0)),
-            speech_intervals=list(speech.get("speech_intervals", [])),
+            speech_intervals=list(speech.get("speech_activity_intervals", speech.get("speech_intervals", []))),
             suspense_events=list(analysis.get("suspense_events", [])),
             chapter_selections=selections,
             db=self.db,

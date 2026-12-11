@@ -9,7 +9,8 @@ import librosa
 import numpy as np
 import pyloudnorm as pyln
 import soundfile as sf
-from scipy.signal import butter, sosfilt
+from scipy.ndimage import maximum_filter1d, median_filter
+from scipy.signal import resample_poly
 
 from src.mastering.timeline_planner import SegmentAudioPlan
 
@@ -56,29 +57,37 @@ def _load_stereo_48k(filepath: str, sr: int = 48000) -> np.ndarray:
     return y.T.astype(np.float32)  # (N, 2)
 
 
-def _normalize_to_lufs(
-    audio: np.ndarray,
-    sr: int,
-    target_lufs: float,
-    measured_lufs: float | None = None,
-) -> np.ndarray:
-    """Normalizes stereo audio to exact target LUFS with soft -1.0 dBFS ceiling."""
-    if audio.shape[0] >= int(0.5 * sr):
-        meter = pyln.Meter(sr)
-        cur_lufs = float(meter.integrated_loudness(audio.astype(np.float64)))
-        if not np.isfinite(cur_lufs):
-            cur_lufs = measured_lufs if measured_lufs is not None else target_lufs
-    else:
-        cur_lufs = measured_lufs if measured_lufs is not None else target_lufs
+def _integrated_lufs(audio: np.ndarray, sr: int) -> float | None:
+    if audio.shape[0] < int(0.4 * sr) or not np.any(audio):
+        return None
+    value = float(pyln.Meter(sr).integrated_loudness(audio))
+    return value if np.isfinite(value) else None
 
-    gain_db = float(np.clip(target_lufs - cur_lufs, -24.0, 24.0))
-    scaled = audio * (10.0 ** (gain_db / 20.0))
 
-    # Soft ceiling limiter at -1.0 dBFS (~0.891) to guarantee zero digital clipping
-    peak = float(np.max(np.abs(scaled)))
-    if peak > 0.891:
-        scaled = scaled * (0.891 / peak)
-    return scaled.astype(np.float32)
+def _true_peak(audio: np.ndarray, sr: int) -> float:
+    # Overlap adjacent FIR blocks so peak estimation stays independent of block edges.
+    block_size, overlap = 8 * sr, 32
+    peak = 0.0
+    for start in range(0, len(audio), block_size):
+        end = min(len(audio), start + block_size)
+        left, right = max(0, start - overlap), min(len(audio), end + overlap)
+        oversampled = resample_poly(audio[left:right], 4, 1, axis=0)
+        peak = max(peak, float(np.max(np.abs(oversampled[4 * (start - left):4 * (end - left)]))))
+    return peak
+
+
+def _static_master(
+    audio: np.ndarray, sr: int, target_lufs: float, peak_dbtp: float,
+) -> tuple[float | None, float | None, float, bool]:
+    """Meter the finished mix and apply a single gain with true-peak headroom."""
+    measured = _integrated_lufs(audio, sr)
+    requested_db = float(np.clip(target_lufs - measured, -24.0, 24.0)) if measured is not None else 0.0
+    peak = _true_peak(audio, sr)
+    current_dbtp = float(20.0 * np.log10(peak)) if peak > 0.0 else None
+    peak_gain_db = peak_dbtp - current_dbtp if current_dbtp is not None else float("inf")
+    gain_db = min(requested_db, peak_gain_db)
+    audio *= 10.0 ** (gain_db / 20.0)
+    return measured, current_dbtp, gain_db, gain_db < requested_db - 0.05
 
 
 def _apply_micro_and_edge_fades(
@@ -116,7 +125,7 @@ def _crossfade_splice(a: np.ndarray, b: np.ndarray, xfade_samples: int) -> np.nd
 
 
 def _render_single_segment(
-    seg: SegmentAudioPlan, sr: int, target_lufs: float, micro_fade_ms: float
+    seg: SegmentAudioPlan, sr: int, micro_fade_ms: float
 ) -> np.ndarray:
     stereo = _load_stereo_48k(seg.filepath, sr=sr)
     n_total = stereo.shape[0]
@@ -162,9 +171,6 @@ def _render_single_segment(
         pad = np.zeros((target_samples - clip.shape[0], 2), dtype=np.float32)
         clip = np.concatenate([clip, pad], axis=0)
 
-    clip = _normalize_to_lufs(
-        clip, sr=sr, target_lufs=target_lufs, measured_lufs=seg.integrated_lufs
-    )
     clip = _apply_micro_and_edge_fades(
         clip,
         sr=sr,
@@ -175,96 +181,90 @@ def _render_single_segment(
     return clip
 
 
-def _apply_speech_ducking(
-    bgm: np.ndarray,
-    sr: int,
-    speech_intervals: list[list[float]],
-    duck_db: float = -14.0,
-    attack_ms: float = 250.0,
-    release_ms: float = 400.0,
+def _decode_foreground(video_path: Path | str, sr: int, samples: int) -> np.ndarray:
+    proc = subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(video_path), "-map", "0:a:0",
+        "-af", f"aresample={sr}:async=1:first_pts=0,atrim=end_sample={samples}",
+        "-ac", "2", "-ar", str(sr), "-f", "f32le", "pipe:1",
+    ], capture_output=True)
+    if proc.returncode:
+        raise RuntimeError(f"FFmpeg could not decode original audio: {proc.stderr.decode(errors='replace').strip()}")
+    decoded = np.frombuffer(proc.stdout, dtype="<f4").reshape(-1, 2)
+    foreground = np.zeros((samples, 2), dtype=np.float32)
+    decoded = decoded[:samples]
+    foreground[:len(decoded)] = decoded
+    return foreground
+
+
+def _foreground_reduction_db(
+    foreground: np.ndarray, sr: int, speech_intervals: list[list[float]], cfg: dict[str, Any],
 ) -> np.ndarray:
-    """Applies smooth attack/release ducking envelope across merged Silero VAD windows."""
-    if not speech_intervals:
-        return bgm
+    """Derive a broadband gain curve from speech activity and isolated foreground peaks."""
+    hop = max(1, round(sr * 0.01))
+    pad = -len(foreground) % hop
+    blocks = np.pad(foreground, ((0, pad), (0, 0))).reshape(-1, hop, 2)
+    rms = np.sqrt(np.mean(np.square(blocks), axis=(1, 2)))
+    peaks = np.max(np.abs(blocks), axis=(1, 2))
+    del blocks
+    speech = np.zeros(len(peaks), dtype=bool)
+    for start, end in speech_intervals:
+        if end > start:
+            speech[max(0, int(start * sr / hop)):max(0, int(np.ceil(end * sr / hop)))] = True
 
-    n = bgm.shape[0]
-    min_gain = float(10.0 ** (duck_db / 20.0))
-    env = np.ones(n, dtype=np.float32)
-
-    att_n = max(1, int(round((attack_ms / 1000.0) * sr)))
-    rel_n = max(1, int(round((release_ms / 1000.0) * sr)))
-
-    for start_s, end_s in speech_intervals:
-        s_i = int(np.clip(round(start_s * sr), 0, n))
-        e_i = int(np.clip(round(end_s * sr), s_i, n))
-        if e_i <= s_i:
-            continue
-
-        # Attack ramp leading into speech
-        a_start = max(0, s_i - att_n)
-        if s_i > a_start:
-            ramp = np.linspace(1.0, min_gain, s_i - a_start, dtype=np.float32)
-            env[a_start:s_i] = np.minimum(env[a_start:s_i], ramp)
-
-        # Hold ducked gain across speech
-        env[s_i:e_i] = np.minimum(env[s_i:e_i], min_gain)
-
-        # Release ramp returning cleanly after speech
-        r_end = min(n, e_i + rel_n)
-        if r_end > e_i:
-            ramp = np.linspace(min_gain, 1.0, r_end - e_i, dtype=np.float32)
-            env[e_i:r_end] = np.minimum(env[e_i:r_end], ramp)
-
-    return (bgm * env[:, None]).astype(np.float32)
+    voice_floor = 10.0 ** (float(cfg["duck_speech_floor_dbfs"]) / 20.0)
+    active_voice = speech & (rms >= voice_floor)
+    peak_floor = 10.0 ** (float(cfg["duck_transient_floor_dbfs"]) / 20.0)
+    local_peaks = median_filter(peaks, size=41, mode="nearest")
+    contrast = 10.0 ** (float(cfg["duck_transient_contrast_db"]) / 20.0)
+    transients = (peaks >= peak_floor) & (peaks >= contrast * local_peaks)
+    max_duck = float(cfg["duck_max_db"])
+    min_duck = float(cfg["duck_min_db"])
+    strength = np.clip(np.log10(np.maximum(rms / voice_floor, 1.0)), 0.0, 1.0)
+    wanted = np.where(active_voice, min_duck + strength * (max_duck - min_duck), 0.0)
+    wanted = np.maximum(wanted, np.where(transients, min_duck, 0.0))
+    # A short hold closes individual phoneme gaps without bridging dialogue pauses.
+    wanted = maximum_filter1d(wanted, size=7)
+    attack_blocks = max(1.0, float(cfg["duck_attack_ms"]) * sr / (1000.0 * hop))
+    release_blocks = max(1.0, float(cfg["duck_release_ms"]) * sr / (1000.0 * hop))
+    for i in range(len(wanted) - 2, -1, -1):
+        wanted[i] = max(wanted[i], wanted[i + 1] - max_duck / attack_blocks)
+    for i in range(1, len(wanted)):
+        wanted[i] = max(wanted[i], wanted[i - 1] - max_duck / release_blocks)
+    return wanted.astype(np.float32)
 
 
-def _apply_suspense_automation(
-    bgm: np.ndarray,
-    sr: int,
-    suspense_events: list[dict[str, float]],
-    dip_db: float = -18.0,
-    lowpass_hz: float = 400.0,
-    swell_ms: float = 150.0,
+def _suspense_reduction_db(
+    blocks: int, hop_sec: float, events: list[dict[str, float]], cfg: dict[str, Any],
 ) -> np.ndarray:
-    """
-    Applies a cinematic -18 dB dip + 400 Hz low-pass sweep during SUSPENSE_HOLD
-    windows, opening smoothly over `swell_ms` (150ms) on the visual reveal spike.
-    """
-    if not suspense_events:
-        return bgm
-
-    n = bgm.shape[0]
-    sos = butter(4, lowpass_hz, btype="low", fs=sr, output="sos")
-    bgm_lp = sosfilt(sos, bgm, axis=0).astype(np.float32)
-
-    dip_gain = float(10.0 ** (dip_db / 20.0))
-    wet_mix = np.zeros(n, dtype=np.float32)  # 0.0 = dry full-band, 1.0 = filtered + dipped
-    entry_n = max(1, int(round(0.20 * sr)))  # 200ms smooth dive into tension
-    swell_n = max(1, int(round((swell_ms / 1000.0) * sr)))
-
-    for ev in suspense_events:
-        s_i = int(np.clip(round(float(ev["start_sec"]) * sr), 0, n))
-        r_i = int(np.clip(round(float(ev["reveal_sec"]) * sr), s_i, n))
-        if r_i <= s_i:
+    reduction = np.zeros(blocks, dtype=np.float32)
+    for event in events:
+        reveal = float(event["reveal_sec"])
+        start = max(float(event["start_sec"]), reveal - float(cfg["suspense_max_lead_sec"]))
+        if reveal <= start:
             continue
+        first = max(0, int(np.ceil(start / hop_sec)))
+        release = float(cfg["suspense_swell_ms"]) / 1000.0
+        last = min(blocks, int(np.ceil((reveal + release) / hop_sec)))
+        if last <= first:
+            continue
+        ts = np.arange(first, last) * hop_sec
+        attack = min(0.12, reveal - start)
+        curve = np.minimum((ts - start) / attack, (reveal + release - ts) / release)
+        dip = np.clip(curve, 0.0, 1.0) * float(cfg["suspense_dip_db"])
+        np.maximum(reduction[first:last], dip, out=reduction[first:last])
+    return reduction
 
-        in_end = min(r_i, s_i + entry_n)
-        if in_end > s_i:
-            wet_mix[s_i:in_end] = np.maximum(
-                wet_mix[s_i:in_end], np.linspace(0.0, 1.0, in_end - s_i, dtype=np.float32)
-            )
-        if r_i > in_end:
-            wet_mix[in_end:r_i] = 1.0
 
-        sw_end = min(n, r_i + swell_n)
-        if sw_end > r_i:
-            wet_mix[r_i:sw_end] = np.maximum(
-                wet_mix[r_i:sw_end], np.linspace(1.0, 0.0, sw_end - r_i, dtype=np.float32)
-            )
-
-    gain_env = (1.0 - wet_mix) + wet_mix * dip_gain
-    blended = (1.0 - wet_mix[:, None]) * bgm + wet_mix[:, None] * bgm_lp
-    return (blended * gain_env[:, None]).astype(np.float32)
+def _apply_gain_curve(audio: np.ndarray, sr: int, reduction: np.ndarray) -> None:
+    if not np.any(reduction):
+        return
+    hop = max(1, round(sr * 0.01))
+    ticks = np.arange(len(reduction)) * hop
+    block_size = 8 * sr
+    for start in range(0, len(audio), block_size):
+        end = min(len(audio), start + block_size)
+        db = np.interp(np.arange(start, end), ticks, reduction)
+        audio[start:end] *= (10.0 ** (-db / 20.0))[:, None]
 
 
 def render_mastered_video(
@@ -274,13 +274,7 @@ def render_mastered_video(
     cfg: dict[str, Any],
     save_bgm_wav_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """
-    Executes Stage 6 mastering:
-      1. Renders each beat-locked, loudness-normalized chapter segment
-      2. Stitches chapters with beat-matched crossfades or clean downbeat fades
-      3. Applies suspense low-pass automation and (when keeping original audio) speech ducking
-      4. Muxes with original video via zero-re-encode FFmpeg (`-c:v copy -c:a aac`)
-    """
+    """Render a beat-aligned soundtrack, master its program mix, and copy video packets."""
     t0 = time.perf_counter()
     m_cfg = cfg["mastering"]
     sr = int(cfg["audio_worker"]["sample_rate"])
@@ -293,10 +287,18 @@ def render_mastered_video(
     replace_audio = bool(plan.get("replace_original_audio", False))
 
     # 1. Render segments & stitch transitions
-    rendered = [
-        _render_single_segment(seg, sr=sr, target_lufs=target_lufs, micro_fade_ms=micro_fade_ms)
-        for seg in segments
-    ]
+    if not segments:
+        raise ValueError("The render plan has no soundtrack segments.")
+    rendered = [_render_single_segment(seg, sr=sr, micro_fade_ms=micro_fade_ms) for seg in segments]
+    if len(rendered) > 1:
+        # Match chapters relative to one another before mastering the complete program.
+        loudness = [_integrated_lufs(segment, sr) for segment in rendered]
+        measured = [value for value in loudness if value is not None]
+        if measured:
+            reference = float(np.median(measured))
+            for segment, level in zip(rendered, loudness, strict=True):
+                if level is not None:
+                    segment *= 10.0 ** (float(np.clip(reference - level, -12.0, 12.0)) / 20.0)
 
     bgm = rendered[0]
     for idx, tr in enumerate(transitions):
@@ -315,101 +317,55 @@ def render_mastered_video(
             [bgm, np.zeros((total_samples - bgm.shape[0], 2), dtype=np.float32)], axis=0
         )
 
-    # Measure pre-ducking integrated LUFS for QA verification
-    pre_duck_lufs = target_lufs
-    if bgm.shape[0] >= int(0.5 * sr):
-        val = float(pyln.Meter(sr).integrated_loudness(bgm.astype(np.float64)))
-        if np.isfinite(val):
-            pre_duck_lufs = round(val, 2)
+    del rendered
+    retain_original = bool(not replace_audio and plan["has_audio"])
+    pre_duck_lufs = _integrated_lufs(bgm, sr)
+    if retain_original and pre_duck_lufs is not None:
+        # Set bed level relative to the original program before adaptive attenuation.
+        bed_gain = float(np.clip(target_lufs - pre_duck_lufs, -24.0, 24.0))
+        bgm *= 10.0 ** (bed_gain / 20.0)
+        pre_duck_lufs += bed_gain
 
-    # 2. Apply suspense low-pass dip & (only when retaining original audio) smoothed speech ducking
-    bgm = _apply_suspense_automation(
-        bgm,
-        sr=sr,
-        suspense_events=plan.get("suspense_events", []),
-        dip_db=float(m_cfg["suspense_dip_db"]),
-        lowpass_hz=float(m_cfg["suspense_lowpass_hz"]),
-        swell_ms=float(m_cfg["suspense_swell_ms"]),
+    hop = max(1, round(sr * 0.01))
+    blocks = (total_samples + hop - 1) // hop
+    suspense = _suspense_reduction_db(blocks, hop / sr, plan.get("suspense_events", []), m_cfg)
+    duck = np.zeros(blocks, dtype=np.float32)
+    if retain_original:
+        program = _decode_foreground(video_path, sr, total_samples)
+        duck = _foreground_reduction_db(program, sr, plan.get("speech_intervals", []), m_cfg)
+        _apply_gain_curve(bgm, sr, np.maximum(suspense, duck))
+        program += bgm
+    else:
+        program = bgm
+        _apply_gain_curve(program, sr, suspense)
+
+    program_target = float(m_cfg["target_lufs_mix"]) if retain_original else target_lufs
+    raw_lufs, raw_dbtp, gain_db, peak_limited = _static_master(
+        program, sr, program_target, float(m_cfg["max_true_peak_dbtp"]),
     )
-    if not replace_audio and plan["has_audio"]:
-        bgm = _apply_speech_ducking(
-            bgm,
-            sr=sr,
-            speech_intervals=plan.get("speech_intervals", []),
-            duck_db=float(m_cfg["duck_db"]),
-            attack_ms=float(m_cfg["duck_attack_ms"]),
-            release_ms=float(m_cfg["duck_release_ms"]),
-        )
-
-    peak = float(np.max(np.abs(bgm)))
-    if peak > 0.891:
-        bgm *= 0.891 / peak
+    if not retain_original and pre_duck_lufs is not None:
+        pre_duck_lufs += gain_db
 
     out_path = Path(output_video_path)
     if out_path.resolve() == Path(video_path).resolve():
         raise ValueError("Choose a different destination from the source video.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 3. Zero-re-encode FFmpeg mux (replaces original audio cleanly or mixes when requested)
+    # Render the final audio independently and keep the source video bitstream.
     with tempfile.TemporaryDirectory() as tmpdir:
-        bgm_wav = Path(save_bgm_wav_path) if save_bgm_wav_path else (Path(tmpdir) / "master_bgm.wav")
-        bgm_wav.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(bgm_wav), bgm, sr, subtype="PCM_24")
-
-        if replace_audio or not plan["has_audio"]:
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                str(video_path),
-                "-i",
-                str(bgm_wav),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                str(out_path),
-            ]
-        else:
-            # Preserve the soundtrack duration and limit the final sum after ducking.
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                str(video_path),
-                "-i",
-                str(bgm_wav),
-                "-filter_complex",
-                (
-                    f"[0:a:0]aresample={sr}:async=1:first_pts=0,"
-                    "aformat=channel_layouts=stereo[original];"
-                    "[original][1:a:0]amix=inputs=2:duration=longest:"
-                    "dropout_transition=0:normalize=0,"
-                    f"atrim=end_sample={total_samples},"
-                    "alimiter=limit=0.891:level=0:latency=1[aout]"
-                ),
-                "-map",
-                "0:v:0",
-                "-map",
-                "[aout]",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                str(out_path),
-            ]
+        program_wav = Path(tmpdir) / "program.wav"
+        sf.write(str(program_wav), program, sr, subtype="PCM_24")
+        if save_bgm_wav_path:
+            bgm_wav = Path(save_bgm_wav_path)
+            bgm_wav.parent.mkdir(parents=True, exist_ok=True)
+            if retain_original:
+                bgm *= 10.0 ** (gain_db / 20.0)
+            sf.write(str(bgm_wav), bgm, sr, subtype="FLOAT")
+        cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(video_path), "-i", str(program_wav),
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+            "-b:a", "256k", str(out_path),
+        ]
         with tempfile.NamedTemporaryFile(
             dir=out_path.parent, prefix=f".{out_path.stem}.", suffix=out_path.suffix, delete=False
         ) as temp:
@@ -429,8 +385,16 @@ def render_mastered_video(
         "output_video": str(out_path.resolve()),
         "bgm_duration_sec": round(bgm.shape[0] / float(sr), 4),
         "target_lufs": target_lufs,
-        "measured_pre_duck_lufs": pre_duck_lufs,
-        "has_original_audio": bool(plan["has_audio"] and not replace_audio),
+        "measured_pre_duck_lufs": round(pre_duck_lufs, 2) if pre_duck_lufs is not None else None,
+        "program_target_lufs": program_target,
+        "program_lufs": round(raw_lufs + gain_db, 2) if raw_lufs is not None else None,
+        "program_true_peak_dbtp": round(raw_dbtp + gain_db, 2) if raw_dbtp is not None else None,
+        "program_gain_db": round(gain_db, 2),
+        "program_peak_limited": peak_limited,
+        "max_duck_db": round(float(duck.max()), 2),
+        "ducking_seconds": round(float(np.count_nonzero(duck >= 1.0)) * hop / sr, 2),
+        "suspense_accent_seconds": round(float(np.count_nonzero(suspense >= 1.0)) * hop / sr, 2),
+        "has_original_audio": retain_original,
         "replace_original_audio": replace_audio,
         "transitions": transitions,
         "mastering_latency_ms": elapsed_ms,

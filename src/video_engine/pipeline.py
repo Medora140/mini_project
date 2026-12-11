@@ -34,7 +34,7 @@ class VideoAnalysisPipeline:
 
     def _cache_signature(self) -> str:
         inputs = {
-            "version": 5,
+            "version": 7,
             "hardware": self.cfg["hardware"],
             "vision": self.cfg["video_engine"],
             "router": self.cfg["router"],

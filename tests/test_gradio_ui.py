@@ -152,7 +152,10 @@ class _StubController:
         return {
             "output_video": str(self.export_path),
             "target_lufs": -16.0,
-            "measured_pre_duck_lufs": -16.1,
+            "program_lufs": -16.1,
+            "program_target_lufs": -16.0,
+            "has_original_audio": not replace_original_audio,
+            "max_duck_db": 8.5,
             "replace_original_audio": replace_original_audio,
             "transitions": [{"type": "clean_fade", "duration_sec": 0.8}],
             "mastering_latency_ms": 840.0,
@@ -215,7 +218,13 @@ def test_gradio_studio_top3_and_replace_audio_only(tmp_path: Path):
     )
     assert "Custom track generation failed" in gen_err[-1]
 
-    # 5. Export always replaces original audio (BGM only)
+    # 5. Export defaults to BGM only and supports retaining foreground audio
     h["on_export_video"](str(dummy_vid), analysis, MODE_MULTI_LABEL, single_tid, ch_map, "test_rep")
     assert stub.export_calls[0]["replace_original_audio"] is True
     assert stub.export_calls[0]["mode"] == "multi_song"
+    result = h["on_export_video"](
+        str(dummy_vid), analysis, MODE_MULTI_LABEL, single_tid, ch_map, "test_mix", True,
+    )
+    assert stub.export_calls[1]["replace_original_audio"] is False
+    assert "8.5 dB of ducking" in result[0]
+    assert "-16.1 LUFS" in result[0]

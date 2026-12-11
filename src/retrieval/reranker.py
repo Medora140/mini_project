@@ -82,7 +82,8 @@ class LateFusionReranker:
         scale = max(float(self.cal.get("clap_scale", 0.10)), 1e-4)
         va_max = max(float(self.cal["va_max_dist"]), 1e-4)
         bpm_max = max(float(self.cal["bpm_max_delta"]), 1.0)
-        soft_occ_boost = float(self.ret_cfg["tier3_soft_occasion_boost"])
+        match_boost = float(self.ret_cfg.get("context_match_boost", 0.25))
+        neutral_penalty = float(self.ret_cfg.get("context_neutral_penalty", 0.18))
 
         adj_v = float(np.clip(target_valence + valence_slider_offset, -1.0, 1.0))
         adj_a = float(np.clip(target_arousal + arousal_slider_offset, -1.0, 1.0))
@@ -90,6 +91,10 @@ class LateFusionReranker:
         scored: list[dict[str, Any]] = []
         for cand in candidates:
             p = cand["payload"]
+            track_context = p.get("occasion")
+            if track_context and track_context != occasion_lock:
+                continue
+            context_match = bool(occasion_lock and track_context == occasion_lock)
             raw_clap = float(cand["clap_sim"])
             corrected_clap = float(cand.get("clap_corrected", raw_clap))
             normalized_clap = float(np.clip((corrected_clap - center) / scale, -30.0, 30.0))
@@ -118,11 +123,8 @@ class LateFusionReranker:
             trk_vocal = float(p.get("vocal_ratio", 0.0))
             vocal_pen = _clip01(float(speech_ratio) * trk_vocal)
 
-            occ_bonus = (
-                soft_occ_boost
-                if (tier_used == 3 and occasion_lock and p.get("occasion") == occasion_lock)
-                else 0.0
-            )
+            occ_bonus = match_boost if context_match and occasion_lock != FUNERAL else 0.0
+            context_penalty = neutral_penalty if occasion_lock and occasion_lock != FUNERAL and not context_match else 0.0
 
             # Repeated visual ceremony cues carry more meaning than edit pace.
             # Keep the term continuous for other low-valence, low-arousal profiles.
@@ -148,6 +150,7 @@ class LateFusionReranker:
                 - float(w["va_penalty"]) * cal_va
                 - float(w["vocal_penalty"]) * vocal_pen
                 + occ_bonus
+                - context_penalty
                 + somber_fit
                 - mood_contradiction
                 - style_penalty
@@ -179,12 +182,16 @@ class LateFusionReranker:
                         "bpm_penalty": round(bpm_pen, 4),
                         "va_penalty": round(cal_va, 4),
                         "vocal_penalty": round(vocal_pen, 4),
-                        "soft_occasion_bonus": round(occ_bonus, 4),
+                        "context_match_bonus": round(occ_bonus, 4),
+                        "context_neutral_penalty": round(context_penalty, 4),
                     },
                 }
             )
 
-        scored.sort(key=lambda item: (-item["score"], item["track_id"]))
+        scored.sort(key=lambda item: (
+            bool(occasion_lock and occasion_lock != FUNERAL and item["occasion"] != occasion_lock),
+            -item["score"], item["track_id"],
+        ))
         out = scored[:top_k]
         for rank_idx, item in enumerate(out, start=1):
             item["rank"] = rank_idx

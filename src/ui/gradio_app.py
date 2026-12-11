@@ -187,12 +187,16 @@ def build_gradio_studio(
                         render_step_header(
                             "5",
                             "Master & Export Video",
-                            "Replaces original audio · Beat-locked FFmpeg mux",
+                            "Beat-locked soundtrack and audio mix",
                         )
                     )
                     txt_export_name = gr.Textbox(
                         label="Output filename (optional)",
                         placeholder="Leave blank to auto-name in data/exports/",
+                    )
+                    keep_original_audio = gr.Checkbox(
+                        label="Keep original audio", value=False,
+                        info="Lower the soundtrack under speech and prominent foreground sounds.",
                     )
                     btn_export = gr.Button(
                         "Master & Export Video", variant="primary", interactive=False
@@ -813,6 +817,7 @@ def build_gradio_studio(
             single_tid: str | None,
             chapter_map: dict[int, str],
             custom_filename: str,
+            keep_original: bool = False,
             progress=gr.Progress(),
         ):
             if not vpath or not analysis:
@@ -843,7 +848,7 @@ def build_gradio_studio(
                     selected_single_track_id=single_tid,
                     chapter_track_map=chapter_map,
                     output_video_path=out_path,
-                    replace_original_audio=True,
+                    replace_original_audio=not keep_original,
                 )
                 progress(1.0, desc="Export complete")
 
@@ -1070,6 +1075,7 @@ def build_gradio_studio(
                 st_single_tid,
                 st_chapter_map,
                 txt_export_name,
+                keep_original_audio,
             ],
             outputs=[export_status_html, video_output, file_download],
             concurrency_limit=1,

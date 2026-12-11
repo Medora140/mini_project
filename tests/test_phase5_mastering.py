@@ -1,4 +1,3 @@
-# Tests Camelot transition rules, short-track dual-boundary looping, LUFS loudness accuracy (±1.0 dB), -14 dB speech ducking & -18 dB suspense low-pass sweeps, and zero-re-encode FFmpeg muxing on both silent and dialogue videos (using real tracks from your indexed data/tracks.db)
 
 import subprocess
 from pathlib import Path
@@ -9,8 +8,10 @@ import soundfile as sf
 from src.common.config import load_config
 from src.common.db import TrackDB
 from src.mastering.ffmpeg_master import (
-    _apply_speech_ducking,
-    _apply_suspense_automation,
+    _apply_gain_curve,
+    _foreground_reduction_db,
+    _static_master,
+    _suspense_reduction_db,
     render_mastered_video,
 )
 from src.mastering.timeline_planner import (
@@ -58,29 +59,54 @@ def test_camelot_compatibility_and_transition_rules():
     assert tr_clash["duration_sec"] == 0.8
 
 
-def test_speech_ducking_and_suspense_lowpass_dsp():
+def test_speech_and_foreground_ducking_preserves_bgm_spectrum():
     sr = 48000
-    t = np.linspace(0, 6.0, sr * 6, endpoint=False)
-    # Mix of 150 Hz bass + 3000 Hz treble so low-pass rolloff is clearly measurable
-    sig = (0.3 * np.sin(2 * np.pi * 150.0 * t) + 0.3 * np.sin(2 * np.pi * 3000.0 * t)).astype(np.float32)
+    cfg = load_config()["mastering"]
+    t = np.arange(6 * sr) / sr
+    sig = (0.15 * np.sin(2 * np.pi * 150.0 * t) + 0.15 * np.sin(2 * np.pi * 3000.0 * t)).astype(np.float32)
     stereo = np.stack([sig, sig], axis=1)
+    foreground = np.zeros_like(stereo)
+    foreground[sr:2 * sr] = 0.2 * stereo[sr:2 * sr]
+    foreground[3 * sr:4 * sr] = 0.5 * stereo[3 * sr:4 * sr]
+    foreground[5 * sr:5 * sr + 48] = 0.8
+    duck = _foreground_reduction_db(foreground, sr, [[1.0, 3.0]], cfg)
+    assert np.all((duck[110:190] >= 6) & (duck[110:190] <= 9))
+    assert np.max(duck[225:295]) == 0  # Silence inside the coarse speech interval
+    assert np.max(duck[320:380]) == 0  # Sustained non-speech floor
+    assert 6 <= duck[500] <= 9  # Audible isolated foreground transient
+    assert duck[530] == 0
 
-    # 1. Verify -14 dB speech ducking inside [2.0s, 4.0s]
-    ducked = _apply_speech_ducking(stereo, sr, [[2.0, 4.0]], duck_db=-14.0, attack_ms=250.0, release_ms=400.0)
-    rms_outside = float(np.sqrt(np.mean(ducked[: sr] ** 2)))
-    rms_inside = float(np.sqrt(np.mean(ducked[int(2.2 * sr) : int(3.8 * sr)] ** 2)))
-    drop_db = 20.0 * np.log10(rms_inside / (rms_outside + 1e-12))
-    assert -15.0 <= drop_db <= -13.0
-
-    # 2. Verify -18 dB suspense dip + 400 Hz low-pass inside [2.0s, 4.0s]
-    susp = _apply_suspense_automation(
-        stereo, sr, [{"start_sec": 2.0, "end_sec": 3.8, "reveal_sec": 4.0}],
-        dip_db=-18.0, lowpass_hz=400.0, swell_ms=150.0,
+    suspense = _suspense_reduction_db(
+        len(duck), 0.01, [{"start_sec": 0.0, "reveal_sec": 4.0}], cfg,
     )
-    rms_post_reveal = float(np.sqrt(np.mean(susp[int(4.5 * sr) :] ** 2)))
-    rms_dip = float(np.sqrt(np.mean(susp[int(2.5 * sr) : int(3.5 * sr)] ** 2)))
-    susp_drop_db = 20.0 * np.log10(rms_dip / (rms_post_reveal + 1e-12))
-    assert susp_drop_db < -18.5  # -18 dB gain dip + 3 kHz treble attenuation
+    assert np.count_nonzero(suspense) <= 75
+    assert np.isclose(suspense[396], 3.0)
+    assert suspense[400] == 3.0
+    assert not np.any(suspense[:340]) and not np.any(suspense[415:])
+
+    mixed = stereo.copy()
+    _apply_gain_curve(mixed, sr, np.maximum(suspense, duck))
+    for start, end, drop in ((1.2, 1.8, (6, 9)), (3.6, 3.9, (2.9, 3.1))):
+        sl = slice(int(start * sr), int(end * sr))
+        expected = np.abs(np.fft.rfft(stereo[sl, 0]))
+        actual = np.abs(np.fft.rfft(mixed[sl, 0]))
+        bins = [round(freq * (end - start)) for freq in (150, 3000)]
+        reduction = 20 * np.log10(expected[bins] / actual[bins])
+        assert all(drop[0] <= db <= drop[1] for db in reduction)
+        assert abs(reduction[0] - reduction[1]) < 0.02
+
+
+def test_static_master_keeps_transient_dynamics_and_true_peak_headroom():
+    sr = 48000
+    t = np.arange(sr * 3) / sr
+    sig = (0.04 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+    stereo = np.stack([sig, sig], axis=1)
+    stereo[sr:sr + 16] = 0.85
+    original = stereo.copy()
+    lufs, peak, gain, peak_limited = _static_master(stereo, sr, -16, -1.5)
+    assert lufs < -16 and peak_limited
+    assert abs(peak + gain - (-1.5)) < 0.02
+    np.testing.assert_allclose(stereo, original * 10 ** (gain / 20), atol=1e-7)
 
 
 def test_end_to_end_mastering_silent_dialogue_and_multichapter(tmp_path: Path):
@@ -152,4 +178,8 @@ def test_end_to_end_mastering_silent_dialogue_and_multichapter(tmp_path: Path):
         assert out_meta_d.has_audio is True
         assert drift_d_ms < 50.0
         assert abs(res_d["measured_pre_duck_lufs"] - (-20.0)) <= 1.2
+        assert res_d["has_original_audio"] is True
+        assert res_d["max_duck_db"] <= 9
+        assert abs(res_d["program_lufs"] - (-16.0)) <= 1.0 or res_d["program_peak_limited"]
+        assert res_d["program_true_peak_dbtp"] <= -1.49
         assert bgm_wav.exists()

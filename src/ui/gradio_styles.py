@@ -599,9 +599,14 @@ def render_export_confirmation_html(res: dict[str, Any] | None) -> str:
         return ""
     audio_mode = (
         "Replaced original audio (BGM only)"
-        if res.get("replace_original_audio", True)
-        else "Retained original audio with BGM ducked under detected speech"
+        if not res.get("has_original_audio", False)
+        else f"Retained original audio · up to {res.get('max_duck_db', 0):g} dB of ducking"
     )
+    loudness = res.get("program_lufs")
+    target = res.get("program_target_lufs")
+    loudness_text = f"{loudness:g} LUFS (target {target:g} LUFS)" if loudness is not None and target is not None else "Unavailable"
+    if res.get("program_peak_limited"):
+        loudness_text += " · true-peak headroom preserved"
     transitions = res.get("transitions", [])
     tr_text = (
         ", ".join(f"{t['type']} ({t['duration_sec']}s)" for t in transitions)
@@ -616,8 +621,7 @@ def render_export_confirmation_html(res: dict[str, Any] | None) -> str:
         <div><strong>File:</strong> <code>{html.escape(str(res.get("output_video", "")))}</code></div>
         <div>
             <strong>Audio mix:</strong> {html.escape(audio_mode)} ·
-            <strong>Pre-duck loudness:</strong> {res.get("measured_pre_duck_lufs", "—")} LUFS
-            (target {res.get("target_lufs", "—")} LUFS)
+            <strong>Program loudness:</strong> {html.escape(loudness_text)}
         </div>
         <div>
             <strong>Transitions:</strong> {html.escape(tr_text)} ·

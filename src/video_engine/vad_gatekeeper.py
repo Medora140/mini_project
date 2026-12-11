@@ -1,4 +1,4 @@
-# Extracts 16 kHz mono audio directly from FFmpeg stdout (zero temp files), runs Silero VAD on CPU, and applies 1.2s morphological closing to prevent choppy volume pumping during short breathing pauses
+# Decode 16 kHz mono audio and keep separate raw activity and merged dialogue spans.
 
 import subprocess
 from threading import Lock
@@ -25,7 +25,7 @@ def morphological_close_intervals(
     max_gap_sec: float = 1.2,
     duration_sec: float | None = None,
 ) -> list[list[float]]:
-    """Merges adjacent speech segments separated by <= max_gap_sec to prevent ducking pumping."""
+    """Merges adjacent speech spans for dialogue coverage and retrieval."""
     if not intervals:
         return []
 
@@ -98,6 +98,7 @@ def analyze_speech(
             "has_audio": False,
             "speech_ratio": 0.0,
             "speech_intervals": [],
+            "speech_activity_intervals": [],
             "raw_segment_count": 0,
         }
 
@@ -107,6 +108,7 @@ def analyze_speech(
             "has_audio": False,
             "speech_ratio": 0.0,
             "speech_intervals": [],
+            "speech_activity_intervals": [],
             "raw_segment_count": 0,
         }
 
@@ -132,5 +134,8 @@ def analyze_speech(
         "has_audio": True,
         "speech_ratio": speech_ratio,
         "speech_intervals": merged,
+        "speech_activity_intervals": morphological_close_intervals(
+            raw_intervals, max_gap_sec=0.0, duration_sec=duration_sec
+        ),
         "raw_segment_count": len(raw_intervals),
     }
