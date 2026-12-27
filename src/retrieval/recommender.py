@@ -6,6 +6,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from src.audio_worker.build_tag_bank import load_validated_tag_bank
+from src.audio_worker.calibrate_catalog import compute_and_save_calibration
+from src.common.db import TrackDB
 from src.common.config import load_config
 from src.common.vector_store import LocalVectorStore
 from src.retrieval.generative_fallback import LazyMusicGenFallback, build_musicgen_prompt
@@ -22,7 +25,21 @@ class BGMRecommender:
             vector_size=self.cfg["qdrant"]["vector_size"],
         )
         try:
-            self.reranker = LateFusionReranker(self.cfg)
+            paths = self.cfg["resolved_paths"]
+            with TrackDB(paths["sqlite_db"]) as db:
+                rows = {row["track_id"]: row for row in db.list_all_indexed()}
+                if not rows.keys() <= self.vstore.list_all_ids():
+                    raise ValueError("Missing catalog vectors. Run offline audio ingestion.")
+                self.reranker = LateFusionReranker(self.cfg)
+                if rows and (self.reranker.cal.get("version") != 4
+                             or self.reranker.cal.get("indexed_track_count") != len(rows)
+                             or set(self.reranker.cal.get("track_hubness", {})) != rows.keys()):
+                    bank = load_validated_tag_bank(paths["tag_bank_pt"], self.cfg)
+                    self.vstore.reconcile_with_db(db)
+                    self.reranker.cal = compute_and_save_calibration(
+                        db, paths["calibration_json"], self.vstore,
+                        bank["embeddings"].float().numpy(), bank["tags"])
+                self.vstore.detach_snapshot(rows)
             count = self.vstore.client.count(collection_name=self.vstore.collection_name).count
             if count and (
                 self.reranker.cal.get("version") != 4
@@ -62,6 +79,8 @@ class BGMRecommender:
         valence_slider_offset: float = 0.0,
         arousal_slider_offset: float = 0.0,
         top_k: int = 10,
+        keep_original_audio: bool = False,
+        recent_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """
         Pre-computes BOTH Mode 1 (Single-Song) and Mode 2 (Multi-Song Chapters)
@@ -85,7 +104,9 @@ class BGMRecommender:
             target_bpm=float(sp["target_bpm"]),
             target_valence=float(sp["valence"]),
             target_arousal=float(sp["arousal"]),
-            speech_ratio=speech_ratio,
+            speech_ratio=speech_ratio if keep_original_audio else 0.0,
+            duration_sec=analysis["metadata"]["duration_sec"],
+            avoid_ids=recent_ids,
             tier_used=s_search["tier_used"],
             occasion_lock=sp.get("occasion_lock"),
             valence_slider_offset=valence_slider_offset,
@@ -98,6 +119,7 @@ class BGMRecommender:
 
         # --- Mode 2: Multi-Song Chapter Timeline ---
         chapters_out = []
+        used = []
         for ch in analysis["chapters"]:
             c_search = self.searcher.search_candidates(
                 tag_scores=ch.get("retrieval_tags", ch["tag_scores_mean"]),
@@ -107,7 +129,8 @@ class BGMRecommender:
                 arousal=float(ch["arousal"]),
             )
             span = float(ch["end_sec"]) - float(ch["start_sec"])
-            intervals = analysis.get("speech", {}).get("speech_intervals")
+            speech = analysis.get("speech", {})
+            intervals = speech.get("speech_activity_intervals", speech.get("speech_intervals"))
             chapter_speech = speech_ratio
             if intervals is not None and span > 0:
                 speech_sec = sum(
@@ -121,7 +144,8 @@ class BGMRecommender:
                 target_bpm=float(ch["target_bpm"]),
                 target_valence=float(ch["valence"]),
                 target_arousal=float(ch["arousal"]),
-                speech_ratio=chapter_speech,
+                speech_ratio=chapter_speech if keep_original_audio else 0.0,
+                duration_sec=span, avoid_ids=tuple(used) + recent_ids,
                 tier_used=c_search["tier_used"],
                 occasion_lock=ch.get("occasion_lock"),
                 valence_slider_offset=valence_slider_offset,
@@ -129,6 +153,8 @@ class BGMRecommender:
                 use_arc_sim=False,
                 top_k=top_k,
             )
+            if ch_top_k:
+                used.append(ch_top_k[0]["track_id"])
             chapters_out.append(
                 {
                     "chapter_id": ch["chapter_id"],

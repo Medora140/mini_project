@@ -14,13 +14,20 @@ export default function App() {
   const sessionRef = useRef<StudioSession | null>(null)
 
   const receive = useCallback((next: StudioSession) => {
+    sessionStorage.setItem("bgm-session", next.session_id)
     sessionRef.current = next
     setSession(next)
   }, [])
 
   useEffect(() => {
     let active = true
-    api.createSession().then((next) => {
+    const saved = sessionStorage.getItem("bgm-session")
+    const initial = saved ? api.getState(saved).catch(() => api.createSession()) : api.createSession()
+    initial.then(async (next) => {
+      if (active && (next.job.status === "running" || next.job.status === "queued")) {
+        await waitForJob(next.session_id, state => { if (active) receive(state) })
+        return
+      }
       if (active) receive(next)
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "The local API is unavailable.")
@@ -94,9 +101,9 @@ export default function App() {
     }
   }
 
-  async function handleAnalyze(useCache: boolean) {
+  async function handleAnalyze(useCache: boolean, keep: boolean) {
     if (!sessionRef.current?.video_url) return
-    await runJob((id) => api.analyze(id, useCache), "analysis")
+    await runJob((id) => api.analyze(id, useCache, keep), "analysis")
   }
 
   async function handleMode(mode: SoundtrackMode) {
@@ -142,7 +149,27 @@ export default function App() {
           busy={busy}
           error={error}
           onUpload={handleUpload}
+          onDiscard={async () => {
+            if (!session || !window.confirm("Clear this session and its uploaded copy? Exported videos will be kept.")) return
+            setBusy(true)
+            try {
+              await api.discard(session.session_id)
+              sessionStorage.removeItem("bgm-session")
+              sessionRef.current = null
+              setSession(null)
+              setError(null)
+            } catch (cause) { setError(cause instanceof Error ? cause.message : "Cannot clear session.") }
+            finally { setBusy(false) }
+          }}
           onAnalyze={handleAnalyze}
+          onMixChange={async (keep) => {
+            const current = sessionRef.current
+            if (!current?.analysis) return
+            setBusy(true)
+            try { receive(await api.rerank(current.session_id, 0, 0, keep)) }
+            catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update matches.") }
+            finally { setBusy(false) }
+          }}
           onModeChange={handleMode}
           onChapterSelect={handleChapter}
           onTrackSelect={handleTrack}

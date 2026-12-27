@@ -115,3 +115,32 @@ def test_write_ahead_crash_recovery_zero_drift(tmp_path: Path):
 
         cal = compute_and_save_calibration(db, tmp_path / "calibration.json")
         assert cal["indexed_track_count"] == 1
+
+def test_silence_is_not_a_song(tmp_path):
+    cfg = load_config()
+    cfg["resolved_paths"]["catalog_audio"] = str(tmp_path / "managed")
+    source = tmp_path / "silent.wav"
+    sf.write(source, np.zeros(48000), 48000)
+    with TrackDB(tmp_path / "db") as db, LocalVectorStore(tmp_path / "vectors") as store:
+        with pytest.raises(ValueError, match="silent"):
+            ingest_single_file(source, db, store, _DummyEmbedder(), cfg, set())
+        assert not store.list_all_ids() and not db.list_all_indexed()
+
+
+def test_metadata_refresh_reuses_vector(tmp_path):
+    from types import SimpleNamespace
+    import torch
+
+    cfg = load_config()
+    cfg["resolved_paths"]["catalog_audio"] = str(tmp_path / "managed")
+    source = _make_synthetic_track(tmp_path / "birthday.wav")
+    with TrackDB(tmp_path / "db") as db, LocalVectorStore(tmp_path / "vectors") as store:
+        known = {"birthday", "wedding"}
+        ingest_single_file(source, db, store, _DummyEmbedder(), cfg, known)
+        renamed = source.rename(tmp_path / "wedding.wav")
+        bank = SimpleNamespace(tags=list(known), categories=["occasion"] * 2,
+                               tag_embeddings=torch.eye(2, 512))
+        assert ingest_single_file(renamed, db, store, bank, cfg, known, refresh_tags=True) == "REFRESHED"
+        row, = db.list_all_indexed()
+        point, = store.client.retrieve(store.collection_name, ids=[row["track_id"]])
+        assert row["occasion"] == point.payload["occasion"] == "wedding"

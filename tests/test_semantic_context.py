@@ -147,3 +147,38 @@ def test_confirmed_context_controls_projection_and_final_rank_with_sparse_catalo
     assert [track["track_id"] for track in ranked] == ["match", "generic"]
     assert ranked[0]["breakdown"]["context_match_bonus"] > 0
     assert ranked[1]["breakdown"]["context_neutral_penalty"] > 0
+
+
+def test_tempo_gate_preserves_semantic_alternative_and_large_catalog():
+    searcher = _test_searcher()
+    points = [SimpleNamespace(id=str(i), score=.8, vector=[1., 0., 0.],
+                              payload={"bpm": 100.0}) for i in range(512)]
+    points.append(SimpleNamespace(id="slow", score=.79, vector=[0., 1., 0.],
+                                  payload={"bpm": 75., "top_tags": ["calm"]}))
+    searcher.vstore.client.count = lambda **_: SimpleNamespace(count=len(points))
+    searcher._run_qdrant_query = lambda *args, limit: points[:limit]
+    result = searcher.search_candidates({"calm": .6}, 100)
+    assert result["candidate_count"] == 513
+    assert "slow" in {item["track_id"] for item in result["candidates"]}
+
+
+def test_final_ranking_diversifies_similar_tracks_and_respects_history():
+    ranker = LateFusionReranker(load_config())
+    candidates = [
+        {"track_id": key, "payload": {"bpm": 100}, "clap_sim": sim, "vector": vec}
+        for key, sim, vec in [("a", .5, [1, 0]), ("b", .499, [1, 0]), ("c", .49, [0, 1])]
+    ]
+    args = (candidates, [], 100, 0, 0, 0, 1)
+    assert [r["track_id"] for r in ranker.rerank(*args, top_k=2)] == ["a", "c"]
+    assert ranker.rerank(*args, avoid_ids=("a",))[0]["track_id"] == "b"
+
+
+def test_action_and_title_evidence():
+    import json
+
+    mapping = json.loads(Path(load_config()["resolved_paths"]["kinetics_tag_map_json"]).read_text())
+    assert "horror_thriller" not in mapping["shooting basketball"]
+    assert "flute" in mapping["playing flute"]
+    assert "birthday" not in mapping["clapping"]
+    tags = classify_track({}, {"suspenseful": "mood"}, "suspense phonk", {}, None, None, 8)
+    assert set(tags["top_tags"]) == {"suspenseful", "phonk"}

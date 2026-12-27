@@ -183,3 +183,21 @@ def test_end_to_end_mastering_silent_dialogue_and_multichapter(tmp_path: Path):
         assert abs(res_d["program_lufs"] - (-16.0)) <= 1.0 or res_d["program_peak_limited"]
         assert res_d["program_true_peak_dbtp"] <= -1.49
         assert bgm_wav.exists()
+
+def test_avi_codec_fallback_to_h264(tmp_path):
+    cfg = load_config()
+    video = tmp_path / "raw.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=240x144:rate=15:duration=2", "-c:v", "rawvideo", str(video)], check=True)
+    with TrackDB(cfg["resolved_paths"]["sqlite_db"]) as db:
+        row = db.list_all_indexed()[0]
+        plan = build_mastering_plan(2.0, False, 0, [], [], [
+            {"start_sec": 0, "end_sec": 2, "track_id": row["track_id"]}], db, cfg)
+        output = tmp_path / "final.mp4"
+        render_mastered_video(video, plan, output, cfg)
+    meta = probe_video(output)
+    assert meta.has_audio and abs(meta.duration_sec - 2) < .1
+    codec = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                     "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                                     str(output)], text=True)
+    assert codec.strip() == "h264"

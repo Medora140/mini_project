@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from src.common.context_tags import MOOD_GROUP_BY_TAG
 from src.common.semantics import CELEBRATORY_OCCASIONS, FUNERAL
 
 
@@ -76,6 +77,8 @@ class LateFusionReranker:
         video_energy_arc: list[float] | None = None,
         video_energy_std: float = 0.0,
         top_k: int = 10,
+        duration_sec: float = 0.0,
+        avoid_ids: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         w = self.weights
         center = float(self.cal.get("clap_center", 0.30))
@@ -88,6 +91,7 @@ class LateFusionReranker:
         adj_v = float(np.clip(target_valence + valence_slider_offset, -1.0, 1.0))
         adj_a = float(np.clip(target_arousal + arousal_slider_offset, -1.0, 1.0))
 
+        cue_families = {MOOD_GROUP_BY_TAG[t] for t in sparse_top_tags if t in MOOD_GROUP_BY_TAG}
         scored: list[dict[str, Any]] = []
         for cand in candidates:
             p = cand["payload"]
@@ -142,8 +146,15 @@ class LateFusionReranker:
             w_arc = float(w["arc_sim"]) if use_arc_sim else 0.0
             bpm_weight = float(w["bpm_penalty"]) * (0.5 if occasion_lock == FUNERAL else 1.0)
             style_penalty = float(cand.get("style_penalty", 0.0))
+            length = float(p.get("duration_sec") or 0)
+            loop_cost = 0.07 * max(0.0, 1 - length / duration_sec) if length and duration_sec else 0.0
+            repeat_cost = 0.14 if cand["track_id"] in avoid_ids else 0.0
+            mood_bonus = 0.11 if (set(sparse_top_tags) - {occasion_lock}) & set(trk_tags) else 0.0
+            if not mood_bonus and any(MOOD_GROUP_BY_TAG.get(t) in cue_families for t in trk_tags):
+                mood_bonus = 0.06
             final_score = (
-                float(w["clap_sim"]) * cal_clap
+                mood_bonus - loop_cost - repeat_cost
+                + float(w["clap_sim"]) * cal_clap
                 + float(w["tag_jaccard"]) * tag_jac
                 + w_arc * arc_sim
                 - bpm_weight * bpm_pen
@@ -167,8 +178,11 @@ class LateFusionReranker:
                     "arousal": round(trk_a, 3),
                     "vocal_ratio": round(trk_vocal, 3),
                     "occasion": p.get("occasion"),
-                    "top_tags": trk_tags[:5],
+                    "top_tags": trk_tags,
                     "breakdown": {
+                        "cue_bonus": mood_bonus,
+                        "repeat_penalty": repeat_cost,
+                        "loop_penalty": round(loop_cost, 4),
                         "cal_clap": round(cal_clap, 4),
                         "raw_clap": round(raw_clap, 5),
                         "corrected_clap": round(corrected_clap, 5),
@@ -192,7 +206,22 @@ class LateFusionReranker:
             bool(occasion_lock and occasion_lock != FUNERAL and item["occasion"] != occasion_lock),
             -item["score"], item["track_id"],
         ))
-        out = scored[:top_k]
+        vectors = {c["track_id"]: np.asarray(c["vector"], dtype=float)
+                   for c in candidates if c.get("vector") is not None}
+        out = []
+        diversity = float(self.ret_cfg.get("mmr_diversity", 0.35))
+        while scored and len(out) < top_k:
+            def priority(item):
+                vector = vectors.get(item["track_id"])
+                similarity = max((float(vector @ vectors[t["track_id"]]) for t in out
+                                  if vector is not None and t["track_id"] in vectors), default=0)
+                cost = diversity * max(0.0, similarity - 0.60)
+                return item["score"] - cost
+            best = max(scored, key=priority) if out else scored[0]
+            best["breakdown"]["diversity_penalty"] = round(best["score"] - priority(best), 5)
+            scored.remove(best)
+            best["score"] -= best["breakdown"]["diversity_penalty"]
+            out.append(best)
         for rank_idx, item in enumerate(out, start=1):
             item["rank"] = rank_idx
             item["score"] = round(item["score"], 4)

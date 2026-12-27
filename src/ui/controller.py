@@ -28,8 +28,33 @@ class EngineController:
         self.config_path = config_path
         self.video_pipeline: VideoAnalysisPipeline | None = None
         self._vision_lock = RLock()
+        self._catalog_file = Path(self.cfg["resolved_paths"]["calibration_json"])
+        self._catalog_revision = self._revision()
         self.recommender = BGMRecommender(config_path)
         self.db = TrackDB(self.cfg["resolved_paths"]["sqlite_db"])
+
+    def _revision(self) -> int:
+        try:
+            return self._catalog_file.stat().st_mtime_ns
+        except FileNotFoundError:
+            return 0
+
+    def _recommend(self, analysis: dict[str, Any], **options: Any) -> dict[str, Any]:
+        # The importer publishes calibration atomically after both stores are ready.
+        with self._vision_lock:
+            revision = self._revision()
+            if revision and revision != self._catalog_revision:
+                try:
+                    updated = BGMRecommender(self.config_path)
+                except RuntimeError as exc:
+                    if "Catalog busy" not in str(exc):
+                        raise
+                    # Keep serving the last snapshot until the writer releases its lock.
+                else:
+                    old, self.recommender = self.recommender, updated
+                    self._catalog_revision = revision
+                    old.close()
+            return self.recommender.recommend_from_analysis(analysis, **options)
 
     def _ensure_vision_loaded(self) -> VideoAnalysisPipeline:
         if self.video_pipeline is None:
@@ -47,15 +72,17 @@ class EngineController:
         arousal_offset: float = 0.0,
         top_k: int = 10,
         use_cache: bool = True,
+        keep_original_audio: bool = False,
+        recent_ids: tuple[str, ...] = (),
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         with self._vision_lock:
             pipe = self._ensure_vision_loaded()
             analysis = pipe.analyze_video(video_path, use_cache=use_cache)
-        recommendations = self.recommender.recommend_from_analysis(
+        recommendations = self._recommend(
             analysis,
             valence_slider_offset=valence_offset,
             arousal_slider_offset=arousal_offset,
-            top_k=top_k,
+            top_k=top_k, keep_original_audio=keep_original_audio, recent_ids=recent_ids,
         )
         return analysis, recommendations
 
@@ -65,13 +92,15 @@ class EngineController:
         valence_offset: float,
         arousal_offset: float,
         top_k: int = 10,
+        keep_original_audio: bool = False,
+        recent_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
-        """Instant (< 10 ms) re-ranking directly on cached video features."""
-        return self.recommender.recommend_from_analysis(
+        """Re-rank cached video features against the latest completed catalog."""
+        return self._recommend(
             analysis,
             valence_slider_offset=valence_offset,
             arousal_slider_offset=arousal_offset,
-            top_k=top_k,
+            top_k=top_k, keep_original_audio=keep_original_audio, recent_ids=recent_ids,
         )
 
     def get_track_filepath(self, track_id: str) -> str | None:

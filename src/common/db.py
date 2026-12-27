@@ -193,12 +193,12 @@ class TrackDB:
         with self._lock, self.conn:
             self.conn.execute(statement, parameters)
 
-    def require_catalog_signature(self, signature: str) -> None:
+    def require_catalog_signature(self, signature: str, compatible: set[str] | None = None) -> None:
         with self._lock:
             row = self.conn.execute(
                 "SELECT value FROM catalog_metadata WHERE key = 'analysis_signature'"
             ).fetchone()
-            if row is not None and row["value"] == signature:
+            if row is not None and (row["value"] == signature or row["value"] in (compatible or set())):
                 return
             if self.conn.execute(
                 "SELECT 1 FROM tracks WHERE indexed_status = 'INDEXED' LIMIT 1"

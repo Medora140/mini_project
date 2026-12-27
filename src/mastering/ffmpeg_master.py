@@ -381,6 +381,12 @@ def render_mastered_video(
             cmd[1:1] = ["-nostdin"]
             cmd[-1] = str(staged)
             result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode and out_path.suffix.lower() == ".mp4":
+                # Some input codecs cannot be remuxed into MP4.
+                i = cmd.index("-c:v") + 1
+                cmd[i:i+1] = ["libx264", "-preset", "veryfast", "-crf", "18",
+                              "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"]
+                result = subprocess.run(cmd, capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(f"FFmpeg could not create {out_path.name}: {result.stderr.strip()}")
             os.replace(staged, out_path)

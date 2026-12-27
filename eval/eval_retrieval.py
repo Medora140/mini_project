@@ -33,11 +33,15 @@ def evaluate_catalog_retrieval(
     ks = (1, 5, 10)
     hits = {k: 0 for k in ks}
     rr_list: list[float] = []
+    ild_final = []
+    first_choices = set()
     ild_raw_list: list[float] = []
     ild_mmr_list: list[float] = []
 
     with TrackDB(cfg["resolved_paths"]["sqlite_db"]) as db, BGMRecommender(config_path) as rec:
-        if pairs_json and Path(pairs_json).exists():
+        if pairs_json and not Path(pairs_json).is_file():
+            raise FileNotFoundError(pairs_json)
+        if pairs_json:
             # Held-out paired video -> ground-truth track_id evaluation
             from src.video_engine.pipeline import VideoAnalysisPipeline
 
@@ -80,6 +84,11 @@ def evaluate_catalog_retrieval(
             out = rec.recommend_from_analysis(analysis, top_k=10)
             ranked_ids = [t["track_id"] for t in out["single_song_top_k"]]
 
+            if ranked_ids:
+                first_choices.add(ranked_ids[0])
+                final_points = rec.vstore.client.retrieve(
+                    collection_name=rec.vstore.collection_name, ids=ranked_ids[:3], with_vectors=True)
+                ild_final.append(compute_ild(np.asarray([p.vector for p in final_points])))
             if gt_tid in ranked_ids:
                 rank_1based = ranked_ids.index(gt_tid) + 1
                 rr_list.append(1.0 / rank_1based)
@@ -108,6 +117,9 @@ def evaluate_catalog_retrieval(
     report = {
         "evaluation_mode": mode,
         "num_queries": len(queries),
+        "unique_first_choices": len(first_choices),
+        "ild_final_top3": round(float(np.mean(ild_final)), 4) if ild_final else None,
+        "self_retrieval_only": mode == "catalog_pseudo_queries",
         "recall_at_k": {f"R@{k}": round(hits[k] / n_q, 4) for k in ks},
         "mrr": round(float(np.mean(rr_list)) if rr_list else 0.0, 4),
         "ild_raw_cosine_top5": round(float(np.mean(ild_raw_list)) if ild_raw_list else 0.0, 4),

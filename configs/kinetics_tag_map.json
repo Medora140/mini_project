@@ -12,7 +12,6 @@
     "uplifting": 0.6
   },
   "applauding": {
-    "birthday": 0.9,
     "happy": 0.7,
     "joyful": 0.7,
     "party": 0.6,
@@ -141,7 +140,6 @@
     "workout_fitness": 0.6
   },
   "celebrating": {
-    "birthday": 0.9,
     "happy": 0.7,
     "joyful": 0.7,
     "party": 0.6,
@@ -155,7 +153,6 @@
     "playful": 0.6
   },
   "clapping": {
-    "birthday": 0.9,
     "happy": 0.7,
     "joyful": 0.7,
     "party": 0.6,
@@ -469,8 +466,7 @@
     "emotional": 0.5,
     "piano": 0.4,
     "romantic": 0.85,
-    "tender": 0.6,
-    "wedding": 0.7
+    "tender": 0.6
   },
   "ice fishing": {
     "indie_rock": 0.4,
@@ -532,8 +528,7 @@
     "emotional": 0.5,
     "piano": 0.4,
     "romantic": 0.85,
-    "tender": 0.6,
-    "wedding": 0.7
+    "tender": 0.6
   },
   "kitesurfing": {
     "electronic": 0.4,
@@ -632,10 +627,7 @@
     "workout_fitness": 0.6
   },
   "playing cello": {
-    "classical": 0.7,
-    "orchestral": 0.6,
-    "string_section": 0.8,
-    "violin": 0.85
+    "cello": 0.9
   },
   "playing chess": {
     "electronic": 0.6,
@@ -644,10 +636,7 @@
     "synthwave": 0.5
   },
   "playing clarinet": {
-    "brass_section": 0.6,
-    "jazz": 0.75,
-    "saxophone": 0.6,
-    "smooth_jazz": 0.6
+    "clarinet": 0.9
   },
   "playing cymbals": {
     "acoustic_drums": 0.9,
@@ -662,10 +651,7 @@
     "rock": 0.6
   },
   "playing flute": {
-    "brass_section": 0.6,
-    "jazz": 0.75,
-    "saxophone": 0.6,
-    "smooth_jazz": 0.6
+    "flute": 0.9
   },
   "playing guitar": {
     "acoustic_folk": 0.7,
@@ -673,10 +659,7 @@
     "indie_pop": 0.5
   },
   "playing harp": {
-    "classical": 0.7,
-    "orchestral": 0.6,
-    "string_section": 0.8,
-    "violin": 0.85
+    "harp": 0.9
   },
   "playing ice hockey": {
     "epic": 0.6,
@@ -735,15 +718,10 @@
     "smooth_jazz": 0.6
   },
   "playing trumpet": {
-    "brass_section": 0.6,
-    "jazz": 0.75,
-    "saxophone": 0.6,
-    "smooth_jazz": 0.6
+    "trumpet": 0.9
   },
   "playing ukulele": {
-    "acoustic_folk": 0.7,
-    "acoustic_guitar": 0.85,
-    "indie_pop": 0.5
+    "ukulele": 0.9
   },
   "playing violin": {
     "classical": 0.7,
@@ -928,27 +906,17 @@
     "uplifting": 0.6
   },
   "shooting basketball": {
-    "aggressive": 0.8,
-    "dramatic": 0.75,
     "epic": 0.6,
     "hip_hop": 0.4,
-    "horror_thriller": 0.5,
-    "intense": 0.85,
-    "metal": 0.4,
+    "intense": 0.75,
     "sports_action": 0.85,
-    "tense": 0.7,
     "workout_fitness": 0.6
   },
   "shooting goal (soccer)": {
-    "aggressive": 0.8,
-    "dramatic": 0.75,
     "epic": 0.6,
     "hip_hop": 0.4,
-    "horror_thriller": 0.5,
-    "intense": 0.85,
-    "metal": 0.4,
+    "intense": 0.75,
     "sports_action": 0.85,
-    "tense": 0.7,
     "workout_fitness": 0.6
   },
   "skateboarding": {

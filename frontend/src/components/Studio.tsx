@@ -16,8 +16,10 @@ interface StudioProps {
   loading: boolean
   busy: boolean
   error: string | null
+  onDiscard: () => void
   onUpload: (file: File) => void
-  onAnalyze: (useCache: boolean) => void
+  onMixChange: (keep: boolean) => void
+  onAnalyze: (useCache: boolean, keep: boolean) => void
   onModeChange: (mode: SoundtrackMode) => void
   onChapterSelect: (chapterId: number) => void
   onTrackSelect: (trackId: string, chapterId?: number) => void
@@ -25,7 +27,7 @@ interface StudioProps {
   onExport: (filename: string, mix: MixSettings) => void
 }
 
-export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onModeChange, onChapterSelect, onTrackSelect, onGenerate, onExport }: StudioProps) {
+export function Studio({ session, loading, busy, error, onDiscard, onUpload, onAnalyze, onMixChange, onModeChange, onChapterSelect, onTrackSelect, onGenerate, onExport }: StudioProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const sourceVideoRef = useRef<HTMLVideoElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -33,14 +35,22 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
   const [prompt, setPrompt] = useState("")
   const [duration, setDuration] = useState(12)
   const [filename, setFilename] = useState("")
-  const [mix, setMix] = useState<MixSettings>({
+  const [pendingMix, setPendingMix] = useState(false)
+  const [mix, setMix] = useState<MixSettings>(() => JSON.parse(sessionStorage.getItem("bgm-mix") ?? "null") ?? {
     keep_original_audio: false, bgm_gain_db: 0, speech_ducking: true, speech_duck_strength: 1,
     crossfade_sec: 1.5, clean_fade_sec: 0.8, crossfade_max_bpm_diff_pct: 0.12,
   })
 
+  useEffect(() => { sessionStorage.setItem("bgm-mix", JSON.stringify(mix)) }, [mix])
+
   useEffect(() => {
+    setPendingMix(false)
     sourceVideoRef.current?.load()
   }, [session?.video_url])
+
+  useEffect(() => {
+    if (session?.job.kind === "export" && session.job.status === "complete") setPendingMix(false)
+  }, [session?.job.id, session?.job.status])
 
   const analysis = session?.analysis ?? null
   const recommendations = session?.recommendations ?? null
@@ -73,6 +83,7 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
     handleFiles(event.dataTransfer.files)
   }
   function patchMix<K extends keyof MixSettings>(key: K, value: MixSettings[K]) {
+    setPendingMix(true)
     setMix((current) => ({ ...current, [key]: value }))
   }
 
@@ -94,9 +105,9 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
                 <span className="grid h-14 w-14 place-items-center rounded-2xl border border-border bg-panel text-blue-300 shadow-glow"><FileVideo2 size={22} /></span><p className="mt-4 text-sm font-semibold text-ink">Drop your video here</p><p className="mt-1.5 text-xs text-secondary">or choose a file from your computer</p><span className="mt-4 rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[9px] uppercase tracking-[.1em] text-muted">MP4 · MOV · MKV · AVI</span>
               </div> : <div className="overflow-hidden rounded-2xl border border-border bg-black">
                 <video ref={sourceVideoRef} key={session?.video_url} src={session?.video_url ?? undefined} controls playsInline preload="metadata" className="aspect-video max-h-[380px] w-full bg-black object-contain" aria-label="Uploaded source video preview" />
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-panel px-4 py-3"><span className="flex min-w-0 items-center gap-2 text-xs text-secondary"><FileVideo2 size={14} className="shrink-0 text-blue-300" /><span className="truncate">{session?.video_name}</span></span><button type="button" onClick={() => inputRef.current?.click()} disabled={anyBusy} className="text-[10px] font-semibold text-blue-300 transition hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-50">Replace video</button><input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} disabled={anyBusy} /></div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-panel px-4 py-3"><span className="flex min-w-0 items-center gap-2 text-xs text-secondary"><FileVideo2 size={14} className="shrink-0 text-blue-300" /><span className="truncate">{session?.video_name}</span></span><button type="button" onClick={() => inputRef.current?.click()} disabled={anyBusy} className="text-[10px] font-semibold text-blue-300 transition hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-50">Replace video</button><button type="button" disabled={anyBusy} className="text-xs text-secondary" onClick={onDiscard}>Clear session</button><input ref={inputRef} type="file" accept=".mp4,.mov,.mkv,.avi,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo" className="sr-only" onChange={onFileInput} disabled={anyBusy} /></div>
               </div>}
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-4"><label className="flex cursor-pointer items-center gap-2.5 text-xs text-secondary"><Switch checked={useCache} onCheckedChange={setUseCache} aria-label="Use SHA-256 analysis cache" />Use SHA-256 cache</label><Button size="sm" onClick={() => onAnalyze(useCache)} disabled={!hasVideo || anyBusy}>{activeJob && session?.job.kind === "analysis" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={14} />}{analysis ? "Re-analyze video" : "Analyze video"}</Button></div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-4"><label className="flex cursor-pointer items-center gap-2.5 text-xs text-secondary"><Switch checked={useCache} onCheckedChange={setUseCache} aria-label="Use SHA-256 analysis cache" />Use SHA-256 cache</label><Button size="sm" onClick={() => onAnalyze(useCache, mix.keep_original_audio)} disabled={!hasVideo || anyBusy}>{activeJob && session?.job.kind === "analysis" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={14} />}{analysis ? "Re-analyze video" : "Analyze video"}</Button></div>
             </div>
           </Card>
 
@@ -137,13 +148,13 @@ export function Studio({ session, loading, busy, error, onUpload, onAnalyze, onM
             <div className="flex items-center gap-3 border-b border-border px-5 py-4 sm:px-6"><span className="grid h-9 w-9 place-items-center rounded-xl border border-cyan-300/20 bg-cyan-300/[.08] text-cyan-300"><Volume2 size={17} /></span><div><p className="eyebrow">05 · Deliver</p><h3 className="mt-1 text-sm font-semibold">Mix & master export</h3></div></div>
             <div className="space-y-5 p-5 sm:p-6">
               <div className="grid gap-4 sm:grid-cols-2"><div><label className="field-label" htmlFor="export-filename">Output name</label><input id="export-filename" value={filename} onChange={(event) => setFilename(event.target.value)} placeholder="Auto-name from source video" className="h-10 w-full rounded-lg border border-border bg-control px-3 text-xs text-ink placeholder:text-muted focus:border-blue-400 focus:outline-none" /></div>
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-control/45 px-3 py-2.5"><span><span className="block text-xs font-medium text-ink">Keep source audio</span><span className="mt-1 block text-[9px] text-muted">Mix BGM under original sound</span></span><Switch checked={mix.keep_original_audio} onCheckedChange={(checked) => patchMix("keep_original_audio", checked)} aria-label="Keep source audio in export" /></label></div>
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-control/45 px-3 py-2.5"><span><span className="block text-xs font-medium text-ink">Keep source audio</span><span className="mt-1 block text-[9px] text-muted">Mix BGM under original sound</span></span><Switch checked={mix.keep_original_audio} disabled={anyBusy} onCheckedChange={(checked) => { patchMix("keep_original_audio", checked); onMixChange(checked) }} aria-label="Keep source audio in export" /></label></div>
               <SettingSlider label="BGM gain" value={mix.bgm_gain_db} min={-12} max={6} step={0.5} suffix=" dB" onChange={(value) => patchMix("bgm_gain_db", value)} ariaLabel="Background music gain in decibels" />
               <div className="rounded-xl border border-border bg-control/35 p-4"><label className="flex cursor-pointer items-center justify-between gap-3"><span><span className="block text-xs font-medium text-ink">Speech ducking</span><span className="mt-1 block text-[10px] text-muted">Lower music under detected speech and prominent sound.</span></span><Switch checked={mix.speech_ducking} onCheckedChange={(checked) => patchMix("speech_ducking", checked)} disabled={!mix.keep_original_audio} aria-label="Enable speech ducking" /></label><div className="mt-4"><SettingSlider label="Ducking strength" value={mix.speech_duck_strength} min={0} max={1.5} step={0.05} suffix="×" disabled={!mix.keep_original_audio || !mix.speech_ducking} onChange={(value) => patchMix("speech_duck_strength", value)} ariaLabel="Speech ducking strength" /></div></div>
               <details className="group rounded-xl border border-border bg-control/25"><summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-xs font-semibold text-secondary hover:text-ink">Transition settings <ChevronRight size={14} className="transition group-open:rotate-90" /></summary><div className="space-y-5 border-t border-border/75 px-4 py-4"><SettingSlider label="Beat-matched crossfade" value={mix.crossfade_sec} min={0.1} max={4} step={0.1} suffix=" s" onChange={(value) => patchMix("crossfade_sec", value)} ariaLabel="Crossfade duration in seconds" /><SettingSlider label="Clean fade" value={mix.clean_fade_sec} min={0} max={4} step={0.1} suffix=" s" onChange={(value) => patchMix("clean_fade_sec", value)} ariaLabel="Clean fade duration in seconds" /><SettingSlider label="Maximum BPM difference for crossfade" value={mix.crossfade_max_bpm_diff_pct * 100} min={1} max={50} step={1} suffix="%" onChange={(value) => patchMix("crossfade_max_bpm_diff_pct", value / 100)} ariaLabel="Maximum BPM difference percentage for crossfade" /></div></details>
               <Button className="w-full" size="lg" onClick={() => onExport(filename, mix)} disabled={!analysis || !selectedTrack || anyBusy}>{activeJob && session?.job.kind === "export" ? <LoaderCircle size={15} className="animate-spin" /> : <FileAudio2 size={15} />}Master & export video<ArrowRight size={15} /></Button>
 
-              {session?.export_url && session.export_result && <div className="mt-2 rounded-xl border border-success/20 bg-success/[.06] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-xs font-semibold text-emerald-200"><Check size={14} /> Master complete</div><p className="mt-1 text-[10px] text-secondary">{session.export_result.has_original_audio ? `Source audio kept · up to ${formatNumber(session.export_result.max_duck_db, 1)} dB ducking` : "Original audio replaced with the soundtrack"}</p></div><a href={api.downloadUrl(session.session_id)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-3 text-[10px] font-semibold text-emerald-200 transition hover:bg-success/20"><Download size={12} /> Download MP4</a></div>
+              {!pendingMix && session?.export_url && session.export_result && <div className="mt-2 rounded-xl border border-success/20 bg-success/[.06] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-xs font-semibold text-emerald-200"><Check size={14} /> Master complete</div><p className="mt-1 text-[10px] text-secondary">{session.export_result.has_original_audio ? `Source audio kept · up to ${formatNumber(session.export_result.max_duck_db, 1)} dB ducking` : "Original audio replaced with the soundtrack"}</p></div><a href={api.downloadUrl(session.session_id)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-3 text-[10px] font-semibold text-emerald-200 transition hover:bg-success/20"><Download size={12} /> Download MP4</a></div>
                 {session.export_result.program_lufs !== undefined && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[9px] text-muted"><span>Program {formatNumber(session.export_result.program_lufs, 1)} LUFS</span><span>Target {formatNumber(session.export_result.program_target_lufs, 1)} LUFS</span><span>Peak {formatNumber(session.export_result.program_true_peak_dbtp, 1)} dBTP</span>{session.export_result.transitions?.length ? <span>{session.export_result.transitions.map((item) => `${item.type} ${item.duration_sec}s`).join(" · ")}</span> : <span>Single continuous track</span>}</div>}
                 <video key={session.export_url} src={session.export_url} controls playsInline className="mt-4 aspect-video max-h-[360px] w-full rounded-lg border border-border bg-black object-contain" aria-label="Mastered video preview" />
               </div>}

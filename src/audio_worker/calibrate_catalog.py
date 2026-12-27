@@ -57,7 +57,8 @@ def compute_and_save_calibration(
             audio /= np.maximum(np.linalg.norm(audio, axis=1, keepdims=True), 1e-8)
             scores = probes @ audio.T
             neighbors = min(calibration["hubness_probe_top_k"], len(names))
-            top_hits = np.argsort(-scores, axis=1, kind="stable")[:, :neighbors]
+            # Stable tie ordering without allocating a full probes x tracks index matrix.
+            top_hits = np.stack([np.argsort(-row, kind="stable")[:neighbors].copy() for row in scores])
             hubness = np.bincount(top_hits.ravel(), minlength=len(names)) / len(probes)
             center = neighbors / len(names)
             excess = np.maximum(hubness - center, 0.0)

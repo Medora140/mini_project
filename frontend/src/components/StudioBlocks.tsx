@@ -140,14 +140,14 @@ export function TrackRecommendation({ track, selected, onSelect }: { track: Trac
           <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg border font-mono text-xs ${selected ? "border-accent/45 bg-accent text-white" : "border-border bg-panel text-secondary"}`}>{selected ? <Check size={15} /> : String(track.rank).padStart(2, "0")}</span>
           <span className="min-w-0"><span className="block truncate text-sm font-semibold text-ink">{track.title}</span></span>
         </button>
-        <Badge variant={selected ? "default" : "secondary"}>MATCH {formatNumber(Number(track.score) * 100, 0)}%</Badge>
+        <Badge variant={selected ? "default" : "secondary"}>{track.rank === 0 ? "CUSTOM" : "RANK " + track.rank}</Badge>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">
         <span className="rounded-md border border-blue-300/20 bg-blue-300/[.06] px-2 py-1 font-mono text-[9px] text-blue-100">{formatNumber(track.bpm, 1)} BPM</span>
         <span className="rounded-md border border-violet-300/20 bg-violet-300/[.06] px-2 py-1 font-mono text-[9px] text-violet-100">CAMELOT {toCamelotKey(track.key)}</span>
         {track.key && toCamelotKey(track.key) !== track.key && <span className="rounded-md border border-border bg-panel/70 px-2 py-1 text-[9px] text-muted">{track.key}</span>}
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[9px] uppercase tracking-[.12em] text-muted">Tags</span>{(track.top_tags ?? []).slice(0, 4).map((tag) => <span key={tag} className="rounded-md border border-border bg-panel/70 px-2 py-1 text-[9px] text-secondary">{tag.replaceAll("_", " ")}</span>)}{track.vocal_ratio !== undefined && <span className="ml-auto text-[9px] text-muted">Vocals {formatNumber(track.vocal_ratio * 100, 0)}%</span>}</div>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5"><span className="mr-1 text-[9px] uppercase tracking-[.12em] text-muted">Tags</span>{(track.top_tags ?? []).map((tag) => <span key={tag} className="rounded-md border border-border bg-panel/70 px-2 py-1 text-[9px] text-secondary">{tag.replaceAll("_", " ")}</span>)}{track.vocal_ratio !== undefined && <span className="ml-auto text-[9px] text-muted">Vocal score {formatNumber(track.vocal_ratio, 2)}</span>}</div>
       <TrackPreview track={track} />
     </article>
   )

@@ -127,7 +127,8 @@ def analyze_speech(
         raw_intervals, max_gap_sec=closing_gap_sec, duration_sec=duration_sec
     )
 
-    speech_sec = sum(max(0.0, e - s) for s, e in merged)
+    activity = morphological_close_intervals(raw_intervals, 0.0, duration_sec)
+    speech_sec = sum(max(0.0, e - s) for s, e in activity)
     speech_ratio = round(float(np.clip(speech_sec / max(duration_sec, 1e-6), 0.0, 1.0)), 4)
 
     return {

@@ -11,6 +11,8 @@ from src.common.context_tags import EVENT_CUES, MOOD_GROUP_BY_TAG
 
 _AUDIBLE_CONTEXTS = {"horror_thriller", "meditation_yoga", "study_focus", "workout_fitness"}
 _STYLE_ALIASES = {
+    "suspenseful": ("suspense",), "tense": ("tension",),
+    "energetic": ("high energy",), "calm": ("soothing",),
     "hip_hop": ("hiphop",), "lo_fi": ("lofi",), "drum_and_bass": ("dnb", "drum n bass"),
     "rnb": ("r and b", "r b"), "happy": ("upbeat",), "inspiring": ("motivational", "motivation"),
 }
@@ -33,6 +35,8 @@ def _occasion(value: str, known: set[str]) -> str | None:
     ]
     specific = [tag for tag in matches if tag != "party"]
     # Leave contradictory descriptions undecided instead of choosing by tag order.
+    if set(specific) == {"halloween", "horror_thriller"}:
+        return "halloween"
     if len(specific) == 1:
         return specific[0]
     return "party" if matches == ["party"] else None
@@ -105,6 +109,8 @@ def classify_track(
         if tag in _AUDIBLE_CONTEXTS and score >= 0.34 and score - second >= 0.09:
             occasion, occasion_source = tag, "audio"
 
+    if _matches(title, ("phonk",)):
+        declared["genre"].insert(0, "phonk")
     accepted = [occasion] if occasion else []
     accepted.extend(t for tags in declared.values() for t in tags)
     acoustic: list[tuple[float, str]] = []
@@ -113,12 +119,22 @@ def classify_track(
         if not candidates:
             continue
         cutoff = max(0.25, 0.83 * candidates[0][0])
+        # Mood prompts often score below instrument prompts. Require a clear lead
+        # before admitting a weaker prediction and never force an ambiguous label.
+        if category == "mood" and len(candidates) > 1 and candidates[0][0] < 0.25:
+            if candidates[0][0] >= 0.16 and candidates[0][0] - candidates[1][0] >= 0.012:
+                cutoff = candidates[0][0]
         style_moods = {MOOD_GROUP_BY_TAG[t] for t in declared["mood"] if t in MOOD_GROUP_BY_TAG}
+        if "inspiring" in declared["mood"]:
+            style_moods.update({"positive", "intense"})
         for score, tag in candidates[:3]:
             mood = MOOD_GROUP_BY_TAG.get(tag)
             if score >= cutoff and (category != "mood" or not style_moods or not mood or mood in style_moods):
                 acoustic.append((score, tag))
-    accepted.extend(tag for _, tag in sorted(acoustic, reverse=True))
+    ranked = sorted(acoustic, reverse=True)
+    if not declared["mood"]:
+        accepted.extend([t for _, t in ranked if categories[t] == "mood"][:2])
+    accepted.extend(tag for _, tag in ranked)
     selected = list(dict.fromkeys(accepted))[:limit]
     return {
         "occasion": occasion, "occasion_source": occasion_source, "declared_tags": declared,

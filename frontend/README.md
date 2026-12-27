@@ -1,5 +1,7 @@
 # Video BGM Engine React UI
 
+See the [project README](../README.md) for catalog import, tag refresh, testing and recovery.
+
 This Vite app talks to the FastAPI bridge in `src/api/server.py`. The bridge calls the existing `EngineController`; it does not replace the Gradio fallback.
 
 ## Development

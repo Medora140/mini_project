@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import librosa
+import numpy as np
 from tqdm import tqdm
 
 from src.audio_worker.build_tag_bank import build_tag_bank, load_canonical_tags, tag_bank_signature
@@ -35,14 +36,44 @@ def ingest_single_file(
     known_occasions: set[str],
     use_demucs: bool = False,
     before_qdrant_hook: Callable[[str], None] | None = None,
+    refresh_tags: bool = False,
+    source_digest: str | None = None,
 ) -> str:
-    sha = compute_sha256(filepath)
+    sha = source_digest or compute_sha256(filepath)
     tid = track_id_from_sha256(sha)
     existing = db.get_by_sha256(sha)
     if existing and existing["indexed_status"] == "INDEXED":
         stored = Path(existing["filepath"])
         if stored.is_file() and compute_sha256(stored) == sha:
-            return "SKIPPED"
+            if not refresh_tags:
+                return "SKIPPED"
+            # Reuse the indexed audio projection for metadata-only changes.
+            point = vstore.client.retrieve(
+                collection_name=vstore.collection_name, ids=[tid], with_vectors=True,
+            )[0]
+            scores = embedder.tag_embeddings.numpy() @ np.asarray(point.vector, dtype=np.float32)
+            embedded = read_audio_labels(stored)
+            occasion, source = source_occasion(
+                filepath, filepath.stem, known_occasions,
+                Path(cfg["resolved_paths"]["music_inbox"]), embedded,
+            )
+            semantic = classify_track(
+                dict(zip(embedder.tags, map(float, scores))), dict(zip(embedder.tags, embedder.categories)),
+                filepath.stem, embedded, occasion, source, int(cfg["audio_worker"]["top_k_tags"]),
+            )
+            payload = {**point.payload, **semantic, "title": filepath.stem}
+            vstore.upsert_track(tid, point.vector, payload)
+            try:
+                db.write(
+                    "UPDATE tracks SET title=?, top_tags_json=?, tag_scores_json=?, "
+                    "occasion=?, semantic_metadata_json=? WHERE track_id=?",
+                    (filepath.stem, json.dumps(semantic["top_tags"]), json.dumps(semantic["tag_scores"]),
+                     semantic["occasion"], json.dumps({k: semantic[k] for k in ("declared_tags", "occasion_source")}), tid),
+                )
+            except Exception:
+                vstore.upsert_track(tid, point.vector, point.payload)
+                raise
+            return "REFRESHED"
         vstore.delete_ids([tid])
 
     # Copy into managed catalog folder if coming from inbox
@@ -76,6 +107,9 @@ def ingest_single_file(
     try:
         sr = int(cfg["audio_worker"]["sample_rate"])
         y_mono, _ = librosa.load(str(managed_path), sr=sr, mono=True)
+        if len(y_mono) and (not np.isfinite(y_mono).all() or
+                            np.max(np.abs(y_mono)) < 10 ** (float(cfg["audio_worker"]["silence_threshold_dbfs"]) / 20)):
+            raise ValueError("Audio is silent or contains invalid samples.")
         if not len(y_mono):
             raise ValueError("Track contains no decoded audio samples.")
 
@@ -118,6 +152,7 @@ def ingest_single_file(
         payload = {
             "track_id": tid,
             "title": title,
+            "duration_sec": metadata["duration_sec"],
             "bpm": metadata["bpm"],
             "camelot_key": metadata["camelot_key"],
             "valence": metadata["valence"],
@@ -140,12 +175,12 @@ def ingest_single_file(
         db.commit_indexed(tid, metadata)
         return "INDEXED"
     except Exception as exc:
-        db.mark_failed(tid, str(exc))
+        db.mark_failed(tid, str(exc) or type(exc).__name__)
         raise
 
 
 def run_batch_ingest(
-    config_path: Path | str | None = None, use_demucs: bool = False
+    config_path: Path | str | None = None, use_demucs: bool = False, *, refresh_tags: bool = False
 ) -> dict[str, int]:
     cfg = load_config(config_path)
     tag_bank_path = Path(cfg["resolved_paths"]["tag_bank_pt"])
@@ -167,6 +202,8 @@ def run_batch_ingest(
 
     counts = {"INDEXED": 0, "SKIPPED": 0, "FAILED": 0}
 
+    if refresh_tags:
+        counts["REFRESHED"] = 0
     with (
         TrackDB(cfg["resolved_paths"]["sqlite_db"]) as db,
         LocalVectorStore(
@@ -183,7 +220,10 @@ def run_batch_ingest(
             "dtype": str(embedder.dtype),
         }
         signature = hashlib.sha256(json.dumps(analysis_config, sort_keys=True).encode()).hexdigest()
-        db.require_catalog_signature(signature)
+        # Accept existing catalogs produced on either supported hardware backend.
+        compatible = {hashlib.sha256(json.dumps({**analysis_config, "dtype": dtype}, sort_keys=True).encode()).hexdigest()
+                      for dtype in ("torch.float16", "torch.float32")}
+        db.require_catalog_signature(signature, compatible)
         # Reconcile any prior crashes before scanning inbox
         rec = vstore.reconcile_with_db(db)
         if rec["deleted_qdrant_orphans"] or rec["requeued_missing_in_qdrant"]:
@@ -207,15 +247,22 @@ def run_batch_ingest(
         ]
         all_files = inbox_files + retry_files
 
+        seen = set()
         for fp in tqdm(all_files, desc="Pipeline A Ingest"):
             try:
+                digest = compute_sha256(fp)
+                if digest in seen:
+                    counts["SKIPPED"] += 1
+                    continue
+                seen.add(digest)
                 status = ingest_single_file(
-                    fp, db, vstore, embedder, cfg, known_occasions, use_demucs=use_demucs
+                    fp, db, vstore, embedder, cfg, known_occasions, use_demucs=use_demucs,
+                    refresh_tags=refresh_tags and fp.is_relative_to(inbox_dir), source_digest=digest,
                 )
                 counts[status] += 1
             except Exception as exc:
                 counts["FAILED"] += 1
-                print(f"[FAILED] {fp.name}: {exc}")
+                print(f"[FAILED] {fp.name}: {exc!r}")
 
         vstore.reconcile_with_db(db)
         cal = compute_and_save_calibration(
@@ -229,4 +276,9 @@ def run_batch_ingest(
 
 
 if __name__ == "__main__":
-    run_batch_ingest()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-tags", action="store_true", help="Reclassify existing inbox entries from saved vectors")
+    result = run_batch_ingest(refresh_tags=parser.parse_args().refresh_tags)
+    raise SystemExit(1 if result["FAILED"] else 0)

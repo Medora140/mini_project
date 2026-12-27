@@ -20,7 +20,12 @@ class LocalVectorStore:
         self.qdrant_dir.mkdir(parents=True, exist_ok=True)
         self.collection_name = collection_name
         self.vector_size = vector_size
-        self.client = QdrantClient(path=str(self.qdrant_dir))
+        try:
+            self.client = QdrantClient(path=str(self.qdrant_dir))
+        except RuntimeError as exc:
+            if "already accessed" in str(exc):
+                raise RuntimeError("Catalog busy. Finish the active import or close older engine processes and retry.") from exc
+            raise
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:
@@ -38,6 +43,33 @@ class LocalVectorStore:
             if not isinstance(params, VectorParams) or params.size != self.vector_size or params.distance != Distance.COSINE:
                 self.close()
                 raise ValueError("Qdrant collection width or metric is incompatible. Rebuild the catalog.")
+
+    def detach_snapshot(self, rows: dict[str, dict[str, Any]]) -> None:
+        """Release the on-disk lock after loading an immutable reader snapshot."""
+        memory = QdrantClient(":memory:")
+        memory.create_collection(self.collection_name, vectors_config=VectorParams(
+            size=self.vector_size, distance=Distance.COSINE))
+        offset = None
+        try:
+            while True:
+                points, offset = self.client.scroll(
+                    self.collection_name, limit=256, offset=offset, with_vectors=True, with_payload=True)
+                batch = []
+                for point in points:
+                    row = rows.get(str(point.id))
+                    if row is None:
+                        continue
+                    payload = {**point.payload, "duration_sec": row["duration_sec"]}
+                    batch.append(PointStruct(id=point.id, vector=point.vector, payload=payload))
+                if batch:
+                    memory.upsert(self.collection_name, points=batch)
+                if offset is None:
+                    break
+        except Exception:
+            memory.close()
+            raise
+        self.client.close()
+        self.client = memory
 
     def close(self) -> None:
         self.client.close()

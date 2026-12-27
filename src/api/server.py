@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import mimetypes
+import asyncio
 import os
 import re
 import threading
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from src.common.config import PROJECT_ROOT, load_config
 from src.ui.controller import EngineController
+from src.video_engine.media_loader import probe_video
 
 SUPPORTED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi"}
 TOP_K = 3
@@ -36,6 +38,7 @@ class StudioSession:
     analysis: dict[str, Any] | None = None
     recommendations: dict[str, Any] | None = None
     mode: Literal["single_song", "multi_song"] = "single_song"
+    recent_ids: tuple[str, ...] = ()
     single_track_id: str | None = None
     chapter_track_map: dict[int, str] = field(default_factory=dict)
     active_chapter: int = 0
@@ -47,10 +50,12 @@ class StudioSession:
 
 
 class AnalyzeRequest(BaseModel):
+    keep_original_audio: bool = False
     use_cache: bool = True
 
 
 class RecommendationRequest(BaseModel):
+    keep_original_audio: bool = False
     valence_offset: float = Field(default=0.0, ge=-1.0, le=1.0)
     arousal_offset: float = Field(default=0.0, ge=-1.0, le=1.0)
 
@@ -75,7 +80,7 @@ class MixSettings(BaseModel):
     bgm_gain_db: float = Field(default=0.0, ge=-12.0, le=6.0)
     speech_ducking: bool = True
     speech_duck_strength: float = Field(default=1.0, ge=0.0, le=1.5)
-    crossfade_sec: float = Field(default=1.5, ge=0.0, le=4.0)
+    crossfade_sec: float = Field(default=1.5, ge=0.1, le=4.0)
     clean_fade_sec: float = Field(default=0.8, ge=0.0, le=4.0)
     crossfade_max_bpm_diff_pct: float = Field(default=0.12, ge=0.01, le=0.5)
 
@@ -141,6 +146,13 @@ def _get_session(session_id: str) -> StudioSession:
 
 def _job_is_running(state: StudioSession) -> bool:
     return state.job.get("status") in {"queued", "running"}
+
+
+def _invalidate_export(state: StudioSession) -> None:
+    if _job_is_running(state):
+        raise HTTPException(status_code=409, detail="Wait for the current operation to finish.")
+    state.export_path = None
+    state.export_result = None
 
 
 def _update_job(
@@ -276,6 +288,27 @@ def create_session() -> dict[str, Any]:
     return _snapshot(state)
 
 
+@app.delete("/api/sessions/{session_id}")
+def discard_session(session_id: str) -> dict[str, bool]:
+    with _session_lock:
+        state = _get_session(session_id)
+        if _job_is_running(state):
+            raise HTTPException(status_code=409, detail="Wait for the current operation to finish.")
+        uploads = SESSION_ROOT / session_id / "uploads"
+        if state.video_path and state.video_path.parent == uploads and state.video_path.name.startswith("source-"):
+            try:
+                state.video_path.unlink(missing_ok=True)
+            except OSError as exc:
+                raise HTTPException(status_code=409, detail="Close the video preview and retry.") from exc
+        del _sessions[session_id]
+        for folder in (uploads, uploads.parent):
+            try:
+                folder.rmdir()  # Remove empty folders only.
+            except OSError:
+                pass
+    return {"discarded": True}
+
+
 @app.get("/api/sessions/{session_id}/state")
 def get_state(session_id: str) -> dict[str, Any]:
     return _snapshot(_get_session(session_id))
@@ -313,6 +346,10 @@ async def upload_video(session_id: str, file: UploadFile = File(...)) -> dict[st
                 byte_count += len(chunk)
         if byte_count == 0:
             raise HTTPException(status_code=400, detail="The uploaded video is empty.")
+        try:
+            await asyncio.to_thread(probe_video, staged_path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid video. Previous upload retained.") from exc
         os.replace(staged_path, dest_path)
     except Exception:
         staged_path.unlink(missing_ok=True)
@@ -329,6 +366,8 @@ async def upload_video(session_id: str, file: UploadFile = File(...)) -> dict[st
         state.video_path = dest_path.resolve()
         state.video_name = Path(file.filename or "").name or dest_path.name
         state.video_revision = revision
+        previous = [state.single_track_id, *state.chapter_track_map.values(), *state.recent_ids]
+        state.recent_ids = tuple(dict.fromkeys(t for t in previous if t))[:8]
         state.analysis = None
         state.recommendations = None
         state.mode = "single_song"
@@ -387,7 +426,8 @@ def analyze_video(session_id: str, request: AnalyzeRequest) -> dict[str, Any]:
         analysis, recommendations = controller.analyze_video(
             target.video_path,
             top_k=TOP_K,
-            use_cache=request.use_cache,
+            use_cache=request.use_cache, keep_original_audio=request.keep_original_audio,
+            recent_ids=target.recent_ids,
         )
         _update_job(session_id, job_id, progress=0.92, message="Preparing global and chapter soundtrack matches")
         mode = _initial_mode(recommendations)
@@ -398,6 +438,7 @@ def analyze_video(session_id: str, request: AnalyzeRequest) -> dict[str, Any]:
             if chapter.get("top_k_tracks")
         }
         with _session_lock:
+            target.export_path = target.export_result = None
             target.analysis = analysis
             target.recommendations = recommendations
             target.mode = mode
@@ -415,13 +456,28 @@ def rerank_recommendations(session_id: str, request: RecommendationRequest) -> d
     state = _get_session(session_id)
     if not state.analysis:
         raise HTTPException(status_code=400, detail="Analyze a video before steering recommendations.")
+    analysis = state.analysis
     recommendations = _get_controller().rerank_with_sliders(
-        state.analysis,
+        analysis,
         valence_offset=request.valence_offset,
         arousal_offset=request.arousal_offset,
+        keep_original_audio=request.keep_original_audio, recent_ids=state.recent_ids,
         top_k=TOP_K,
     )
     with _session_lock:
+        if state.analysis is not analysis:
+            raise HTTPException(status_code=409, detail="The video changed. Try again.")
+        _invalidate_export(state)
+        # A mix change should not discard a selected custom score.
+        old = state.recommendations or {}
+        def retain_custom(previous, current, selected):
+            for track in previous:
+                if track.get("rank") == 0 and track["track_id"] == selected:
+                    current[:] = [track, *current[:TOP_K - 1]]
+                    break
+        retain_custom(old.get("single_song_top_k", []), recommendations["single_song_top_k"], state.single_track_id)
+        for prev, new in zip(old.get("chapters", []), recommendations["chapters"]):
+            retain_custom(prev["top_k_tracks"], new["top_k_tracks"], state.chapter_track_map.get(new["chapter_id"]))
         state.recommendations = recommendations
         global_ids = _recommended_track_ids(recommendations, "single_song", 0)
         if state.single_track_id not in global_ids:
@@ -441,6 +497,10 @@ def set_mode(session_id: str, request: ModeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Analyze a video before choosing a soundtrack mode.")
     chapter_count = len(state.recommendations.get("chapters", []))
     with _session_lock:
+        if _job_is_running(state):
+            raise HTTPException(status_code=409, detail="Wait for the current operation to finish.")
+        if state.mode != request.mode:
+            _invalidate_export(state)
         state.mode = request.mode
         if request.active_chapter is not None and chapter_count:
             state.active_chapter = min(request.active_chapter, chapter_count - 1)
@@ -464,6 +524,7 @@ def select_track(session_id: str, request: TrackSelectionRequest) -> dict[str, A
         if request.track_id not in valid:
             raise HTTPException(status_code=400, detail="Choose a track from the current global recommendations.")
         with _session_lock:
+            _invalidate_export(state)
             state.single_track_id = request.track_id
     else:
         chapter_id = request.chapter_id if request.chapter_id is not None else state.active_chapter
@@ -471,6 +532,7 @@ def select_track(session_id: str, request: TrackSelectionRequest) -> dict[str, A
         if request.track_id not in valid:
             raise HTTPException(status_code=400, detail="Choose a track recommended for the selected chapter.")
         with _session_lock:
+            _invalidate_export(state)
             state.active_chapter = chapter_id
             state.chapter_track_map[chapter_id] = request.track_id
     return _snapshot(state)
@@ -486,9 +548,16 @@ def generate_custom_track(session_id: str, request: MusicGenRequest) -> dict[str
         def report(message: str, progress: float) -> None:
             _update_job(session_id, job_id, progress=progress, message=message)
 
+        profile = target.analysis
+        cues = target.recommendations
+        if target.mode == "multi_song" and cues["chapters"]:
+            chapter = cues["chapters"][target.active_chapter]
+            profile = {**profile, "single_song_profile": chapter}
+            cues = {**cues, "single_song_query_tags": chapter["query_tags"],
+                    "speech_ratio": chapter["speech_ratio"]}
         custom = _get_controller().generate_custom_track(
-            analysis=target.analysis,
-            recommendations=target.recommendations,
+            analysis=profile,
+            recommendations=cues,
             duration_sec=request.duration_sec,
             user_extra_prompt=request.hint,
             progress_cb=report,
@@ -509,6 +578,7 @@ def generate_custom_track(session_id: str, request: MusicGenRequest) -> dict[str
                 target.chapter_track_map[index] = str(custom["track_id"])
             else:
                 target.single_track_id = str(custom["track_id"])
+            target.export_path = target.export_result = None
             target.recommendations = updated
         _update_job(session_id, job_id, message=f"Custom track ready: {custom['title']}")
 
@@ -533,7 +603,7 @@ def export_video(session_id: str, request: ExportRequest) -> dict[str, Any]:
     filename_stem = Path(request.filename or f"{source_stem}_bgm").stem
     filename_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", filename_stem).strip(".-_")[:100] or "mastered-video"
     output_dir = EXPORT_ROOT
-    output_path = output_dir / f"{filename_stem}.mp4"
+
     mode = state.mode
     single_id = state.single_track_id
     chapter_map = dict(state.chapter_track_map)
@@ -543,6 +613,9 @@ def export_video(session_id: str, request: ExportRequest) -> dict[str, Any]:
 
     def task(target: StudioSession, job_id: str) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{filename_stem}.mp4"
+        if output_path.exists():
+            output_path = output_dir / f"{filename_stem}-{job_id}.mp4"
         _update_job(session_id, job_id, progress=0.12, message="Building the beat-locked chapter timeline")
         _update_job(session_id, job_id, progress=0.3, message="Mastering the soundtrack and muxing video with FFmpeg")
         result = _get_controller().export_mastered_video(

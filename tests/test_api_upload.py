@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
@@ -39,13 +40,10 @@ def test_upload_replacement_versions_video_and_clears_session(tmp_path: Path, mo
         stream.seek(0)
         request_file = UploadFile(file=stream, filename=filename)
         coroutine = server.upload_video(session_id, request_file)
-        try:
-            coroutine.send(None)
-        except StopIteration as completed:
-            return completed.value
-        coroutine.close()
-        raise AssertionError("In-memory upload unexpectedly yielded to an event loop")
+        return asyncio.run(coroutine)
 
+    # This test exercises session versioning with byte fixtures.
+    monkeypatch.setattr(server, "probe_video", lambda path: None)
     first = upload("winter.mov", b"new mov bytes")
     first_path = state.video_path
     assert first_path is not None
@@ -110,6 +108,7 @@ def test_mastered_export_is_written_to_project_exports(tmp_path: Path, monkeypat
     def run_immediately(target, kind, task):
         target.job = {"id": "job-1", "kind": kind, "status": "running", "progress": 0.0, "message": "Running"}
         task(target, "job-1")
+        target.job["status"] = "complete"
         return dict(target.job)
 
     monkeypatch.setattr(server, "_launch_job", run_immediately)
@@ -124,3 +123,47 @@ def test_mastered_export_is_written_to_project_exports(tmp_path: Path, monkeypat
     assert snapshot["download_url"].endswith(f"?v={state.export_path.stat().st_mtime_ns}")
     assert server.preview_export(session_id).headers["cache-control"].startswith("no-store")
     assert server.download_export(session_id).headers["cache-control"].startswith("no-store")
+
+
+    # A second render must leave the first file intact.
+    state.export_path.write_bytes(b"previous render")
+    server.export_video(session_id, request)
+    assert state.export_path != export_root / "Mastered-Cut.mp4"
+    assert (export_root / "Mastered-Cut.mp4").read_bytes() == b"previous render"
+    server.select_track(session_id, server.TrackSelectionRequest(track_id="track-1"))
+    assert state.export_path is None and state.export_result is None
+
+
+def test_invalid_replacement_keeps_previous_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SESSION_ROOT", tmp_path)
+    monkeypatch.setattr(server, "_sessions", {})
+    sid = server.create_session()["session_id"]
+    state = server._get_session(sid)
+    old = tmp_path / sid / "uploads" / "source-old.mp4"
+    old.write_bytes(b"previous")
+    state.video_path = old
+    state.analysis = {"video_id": "keep"}
+    stream = SpooledTemporaryFile()
+    stream.write(b"invalid")
+    stream.seek(0)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.upload_video(sid, UploadFile(file=stream, filename="bad.mp4")))
+    assert error.value.status_code == 422
+    assert old.read_bytes() == b"previous" and state.video_path == old
+    assert state.analysis == {"video_id": "keep"}
+    assert not list(old.parent.glob("*.part"))
+
+
+def test_clear_session_keeps_export(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SESSION_ROOT", tmp_path)
+    monkeypatch.setattr(server, "_sessions", {})
+    sid = server.create_session()["session_id"]
+    state = server._get_session(sid)
+    source = tmp_path / sid / "uploads" / "source-test.mp4"
+    source.write_bytes(b"upload")
+    state.video_path = source
+    output = tmp_path / "export.mp4"
+    output.write_bytes(b"export")
+    state.export_path = output
+    server.discard_session(sid)
+    assert not source.exists() and output.is_file() and sid not in server._sessions

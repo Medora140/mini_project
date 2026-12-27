@@ -66,10 +66,16 @@ def build_or_load_kinetics_map(
         low = label.lower()
         weights: dict[str, float] = {}
         for keywords, tag_weights in _ACTION_KEYWORD_RULES:
-            if any(kw in low for kw in keywords):
+            if any(kw in low and not (kw == "shooting" and ("basketball" in low or "soccer" in low)) for kw in keywords):
                 for tag, w in tag_weights.items():
                     if tag in valid_tags:
                         weights[tag] = max(weights.get(tag, 0.0), w)
+        if low in ("playing flute", "playing ukulele", "playing cello", "playing harp", "playing trumpet", "playing clarinet"):
+            weights = {low.removeprefix("playing "): 0.9}
+        if low in ("clapping", "applauding", "celebrating"):
+            weights.pop("birthday", None)
+        if low in ("kissing", "hugging"):
+            weights.pop("wedding", None)
         if weights:
             mapping[label] = weights
 

@@ -185,18 +185,8 @@ class HybridTrackSearcher:
 
         total_points = self.vstore.client.count(collection_name=self.vstore.collection_name).count
         effective_min = min(min_hits, max(1, total_points))
-        if total_points > 512 and occasion_lock:
-            # A large neutral pool must not push matching tracks outside the ANN limit.
-            exact_filter = Filter(must=[
-                FieldCondition(key="occasion", match=MatchValue(value=occasion_lock)),
-            ])
-            raw_points = self._run_qdrant_query(query_vec, exact_filter, limit=512)
-            raw_points += self._run_qdrant_query(query_vec, self._context_filter(None), limit=512)
-        else:
-            raw_points = self._run_qdrant_query(
-                query_vec, self._context_filter(None) if total_points > 512 else None,
-                limit=max(1, min(total_points, 512)),
-            )
+        # Apply tempo and tag constraints before truncation, including above 512 tracks.
+        raw_points = self._run_qdrant_query(query_vec, None, limit=max(1, total_points))
         neutral, exact = [], []
         for point in raw_points:
             theme = (point.payload or {}).get("occasion")
@@ -227,9 +217,15 @@ class HybridTrackSearcher:
             elif len(loose) >= effective_min:
                 tier_used, points = 2, loose
             else:
-                # Prefer the exact occasion once it can fill the Studio's three
-                # slots. Neutral tracks backfill a small or absent exact pool.
-                tier_used, points = 3, exact if len(exact) >= 3 else scoped
+                tier_used, points = 3, scoped
+
+            # Preserve semantic matches even when a dense tempo band is available.
+            ids = {pt.id for pt in points}
+            cues = set(sparse_top_tags)
+            points = list(points) + [
+                pt for pt in scoped if pt.id not in ids
+                and cues.intersection((pt.payload or {}).get("top_tags") or [])
+            ]
 
         if not points:
             return {
@@ -246,6 +242,7 @@ class HybridTrackSearcher:
 
         candidate_count = len(points)
         scored = []
+        wanted = set(sparse_top_tags)
         for point in points:
             corrected = float(point.score) - hubness_penalty(point)
             penalty = self._style_penalty(point.payload or {}, sparse_top_tags, valence, arousal)
@@ -255,7 +252,9 @@ class HybridTrackSearcher:
                 else -float(self.ret_cfg.get("context_neutral_penalty", 0.18)) if occasion_lock and occasion_lock != FUNERAL
                 else 0.0
             )
-            scored.append((point, corrected, penalty, corrected - penalty + adjustment))
+            overlap = wanted.intersection((point.payload or {}).get("top_tags") or [])
+            relevance = corrected - penalty + adjustment + (0.12 if overlap else 0.0)
+            scored.append((point, corrected, penalty, relevance))
         scored.sort(key=lambda item: (-item[3], str(item[0].id)))
         if occasion_lock and occasion_lock != FUNERAL:
             scored.sort(key=lambda item: (item[0].payload or {}).get("occasion") != occasion_lock)
@@ -283,6 +282,7 @@ class HybridTrackSearcher:
             candidates.append(
                 {
                     "track_id": str(pt.id),
+                    "vector": pt.vector,
                     "clap_sim": float(pt.score),
                     "clap_corrected": corrected,
                     "style_penalty": penalty,

@@ -21,16 +21,17 @@ const json = (value: unknown): RequestInit => ({
 
 export const api = {
   createSession: () => request<StudioSession>("/api/sessions", { method: "POST" }),
+  discard: (id: string) => request<{ discarded: boolean }>(`/api/sessions/${id}`, { method: "DELETE" }),
   getState: (sessionId: string) => request<StudioSession>(`/api/sessions/${sessionId}/state`),
   uploadVideo: async (sessionId: string, file: File) => {
     const form = new FormData()
     form.append("file", file)
     return request<StudioSession>(`/api/sessions/${sessionId}/upload`, { method: "POST", body: form })
   },
-  analyze: (sessionId: string, useCache: boolean) =>
-    request<{ job: StudioSession["job"] }>(`/api/sessions/${sessionId}/analyze`, json({ use_cache: useCache })),
-  rerank: (sessionId: string, valence: number, arousal: number) =>
-    request<StudioSession>(`/api/sessions/${sessionId}/recommendations`, json({ valence_offset: valence, arousal_offset: arousal })),
+  analyze: (sessionId: string, useCache: boolean, keep = false) =>
+    request<{ job: StudioSession["job"] }>(`/api/sessions/${sessionId}/analyze`, json({ use_cache: useCache, keep_original_audio: keep })),
+  rerank: (sessionId: string, valence: number, arousal: number, keep = false) =>
+    request<StudioSession>(`/api/sessions/${sessionId}/recommendations`, json({ valence_offset: valence, arousal_offset: arousal, keep_original_audio: keep })),
   setMode: (sessionId: string, mode: SoundtrackMode, activeChapter?: number) =>
     request<StudioSession>(`/api/sessions/${sessionId}/mode`, json({ mode, active_chapter: activeChapter })),
   selectTrack: (sessionId: string, trackId: string, chapterId?: number) =>
@@ -52,7 +53,7 @@ export async function waitForJob(
   for (;;) {
     const state = await api.getState(sessionId)
     onUpdate(state)
-    if (state.job.status === "complete") return state
+    if (state.job.status === "complete" || state.job.status === "idle") return state
     if (state.job.status === "failed") throw new Error(state.job.message || "The operation failed.")
     await new Promise((resolve) => window.setTimeout(resolve, 900))
   }

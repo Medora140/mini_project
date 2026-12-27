@@ -1,12 +1,15 @@
 {
   "evaluation_mode": "catalog_pseudo_queries",
-  "num_queries": 15,
+  "num_queries": 168,
+  "unique_first_choices": 158,
+  "ild_final_top3": 0.3289,
+  "self_retrieval_only": true,
   "recall_at_k": {
-    "R@1": 1.0,
-    "R@5": 1.0,
+    "R@1": 0.9405,
+    "R@5": 0.994,
     "R@10": 1.0
   },
-  "mrr": 1.0,
-  "ild_raw_cosine_top5": 0.2686,
-  "ild_mmr_035_top5": 0.4401
+  "mrr": 0.9627,
+  "ild_raw_cosine_top5": 0.2181,
+  "ild_mmr_035_top5": 0.4227
 }
